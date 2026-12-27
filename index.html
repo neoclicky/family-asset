@@ -302,7 +302,6 @@ function killChart(id){if(charts[id]){charts[id].destroy();charts[id]=null;}}
 const toArr=v=>Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):[]);
 const safeKey=c=>String(c).replace(/[.#$\[\]\/]/g,'_');
 
-  
 /* ---------- 거래 정규화 ---------- */
 function normTx(t){
   if(!t||typeof t!=='object') return null;
@@ -381,6 +380,8 @@ function buildCloses(){
     Object.entries(base).forEach(([d,v])=>m.set(d,Number(v)));
     const man=(S.manual[c]&&S.manual[c].closes)||{};
     Object.entries(man).forEach(([d,v])=>m.set(d,Number(v)));
+    const mp=S.manual[c];
+    if(mp&&mp.price>0&&mp.date) m.set(mp.date,Number(mp.price));
     CL[c]=[...m.entries()].filter(([,v])=>v>0).sort((a,b)=>a[0].localeCompare(b[0]));
   });
 }
@@ -482,17 +483,22 @@ function trend(owner){
     const isT=d===end;
     const r=replay(d,owner);
     const fx=isT?fxNow():fxAt(d);
-    let invAll=0,evP=0,invP=0,miss=false,any=false;
+    let invAll=0,evAll=0,any=false,miss=false;
     for(const k in r.pos){
       const p=r.pos[k];
       if(p.qty<=0) continue;
-      any=true; invAll+=p.cost;
+      any=true;
+      invAll+=p.cost;
       const v=valOf(p,isT?curPrice(p.code):priceAt(p.code,d),fx);
-      if(v==null) miss=true; else {evP+=v;invP+=p.cost;}
+      if(v==null){miss=true;evAll+=p.cost;}
+      else evAll+=v;
     }
     out.inv.push(invAll);
-    if(!any||invP<=0){out.ev.push(null);out.ret.push(null);}
-    else{out.ev.push(evP);out.ret.push((evP-invP)/invP*100);}
+    if(!any){out.ev.push(null);out.ret.push(null);}
+    else{
+      out.ev.push(evAll);
+      out.ret.push(invAll>0?(evAll-invAll)/invAll*100:null);
+    }
     out.partial.push(any&&miss);
     const sp=priceAt('SPY',d);
     out.spy.push((sp!=null&&spyBase)?(sp/spyBase-1)*100:null);
@@ -503,7 +509,7 @@ function mddOf(tr,from){
   if(!tr) return null;
   let peak=null,mdd=0;
   tr.days.forEach((d,i)=>{
-    if(d<from||tr.ret[i]==null||tr.partial[i]) return;
+    if(d<from||tr.ret[i]==null) return;
     const w=1+tr.ret[i]/100;
     if(peak==null||w>peak) peak=w;
     const dd=w/peak-1;
@@ -739,7 +745,7 @@ function render(){
     ['최대낙폭 (MDD)',mdd==null?'-':mdd.toFixed(2)+'%',mdd]
   ];
   $('kpiBox').innerHTML=kp.map(([l,t,n])=>`<div class="kpi"><div class="l">${l}</div><div class="v ${n==null?'':negCls(n)}">${t}</div></div>`).join('');
-  $('kpiNote').textContent=`${pr.start} ~ ${pr.end} 기준. 연평균 수익률은 투자원금 대비 누적 수익률을 기간 일수로 연율화한 값이며 30일 미만은 '-'로 표시합니다. 최대낙폭은 시세가 모두 있는 날의 수익률 지수 기준입니다.`;
+  $('kpiNote').textContent=`${pr.start} ~ ${pr.end} 기준. 연평균 수익률은 투자원금 대비 누적 수익률을 기간 일수로 연율화한 값이며 30일 미만은 '-'로 표시합니다. 최대낙폭은 수익률 지수의 기간 내 최고점 대비 최대 하락률입니다.`;
 
   const items=nameRows(owner,ui.acc);
   const tot=items.reduce((s,i)=>s+i.value,0);
@@ -773,7 +779,7 @@ function render(){
       scales:{y:{position:'left',ticks:{callback:v=>v.toFixed(2)+'억원'}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10,autoSkip:true}}},
       plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:c=>{const v=c.parsed.y;if(v==null) return c.dataset.label+' -';return c.dataset.label+' '+(c.datasetIndex<2?v.toFixed(2)+'억원':v.toFixed(2)+'%');}}}}}});
     const partialCnt=idx.filter(i=>tr.partial[i]).length;
-    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가금액을 재계산하며, 수익률 = 평가금액 ÷ 투자원금 − 1입니다. 시세 없는 종목이 있는 ${partialCnt}일은 점선으로 표시하고 해당 종목을 평가금액과 투자원금 모두에서 제외합니다. SPY는 조회 시작일 종가 대비 증감률입니다.`;
+    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가금액을 재계산하며, 수익률 = 평가금액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가금액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. 툴팁의 투자금액과 평가금액도 같은 기준이며, SPY는 조회 시작일 종가 대비 증감률입니다.`;
   } else {
     killChart('trend');
     $('trendNote').textContent='거래를 입력하면 추이가 표시됩니다.';
@@ -813,7 +819,7 @@ function render(){
   $('verifyLine').textContent=(errN?`검증 경고 ${errN}건`:'계산 검증 통과')+` · 시세 없는 종목 ${missing.length}개 · 자세히는 아래 검증 상세`;
   $('vdet').innerHTML=`<summary>검증 상세 보기</summary>`+
     `<div class="note">계산 검증: ${checks.length?checks.map(esc).join('<br>'):'모든 항목 통과'}</div>`+
-    `<div class="note">시세 없는 종목: ${missing.length?esc(missing.join(', ')):'없음'} (해당 종목은 평가금액·투자원금 모두에서 제외되며 추이는 점선으로 표시됩니다)</div>`+
+    `<div class="note">시세 없는 종목: ${missing.length?esc(missing.join(', ')):'없음'} (해당 종목은 추이에서 투자원금으로 평가되며, 해당 날은 점선으로 표시됩니다)</div>`+
     `<div class="note">자동 시세 실패 종목(마지막 수집 기준): ${P.failed.length?esc(P.failed.join(', ')):'없음'}</div>`;
 
   $('nameList').innerHTML=[...new Set(S.tx.filter(t=>t.name&&!t.type.startsWith('현금')).map(t=>t.name))].map(n=>`<option value="${esc(n)}">`).join('');
@@ -886,7 +892,7 @@ function saveCloudUrl(){
   setMsg('cloudMsg',u?'주소 저장됨. 불러오는 중...':'동기화 해제됨');
   if(u) pullCloud(true);
 }
-  async function forcePush(){
+async function forcePush(){
   if(!S.cloudUrl){setMsg('cloudMsg','먼저 주소를 저장하십시오.');return;}
   try{
     const sm={};Object.entries(S.manual||{}).forEach(([c,v])=>{sm[safeKey(c)]=v;});
