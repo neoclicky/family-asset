@@ -299,7 +299,9 @@ function download(blob,name){const a=document.createElement('a');a.href=URL.crea
 function mkChart(id,cfg){if(charts[id]){charts[id].destroy();charts[id]=null;}const el=$(id);if(!el)return;charts[id]=new Chart(el,cfg);}
 function killChart(id){if(charts[id]){charts[id].destroy();charts[id]=null;}}
 const toArr=v=>Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):[]);
+const safeKey=c=>String(c).replace(/[.#$\[\]\/]/g,'_');
 
+  
 /* ---------- 거래 정규화 ---------- */
 function normTx(t){
   if(!t||typeof t!=='object') return null;
@@ -887,7 +889,8 @@ function pushCloud(){
   clearTimeout(cloudTimer);
   cloudTimer=setTimeout(async()=>{
     try{
-      const r=await fetch(S.cloudUrl+'/family.json',{method:'PUT',body:JSON.stringify({tx:S.tx,manual:S.manual,savedAt:S.savedAt})});
+      const sm={};Object.entries(S.manual||{}).forEach(([c,v])=>{sm[safeKey(c)]=v;});
+      const r=await fetch(S.cloudUrl+'/family.json',{method:'PUT',body:JSON.stringify({tx:S.tx,manual:sm,savedAt:S.savedAt})});
       if(!r.ok) throw new Error('HTTP '+r.status);
       setMsg('cloudMsg','클라우드 저장 완료 '+new Date().toLocaleTimeString('ko-KR'));
     }catch(e){setMsg('cloudMsg','클라우드 저장 실패: '+e.message+' (주소와 Firebase 규칙을 확인하십시오)');}
