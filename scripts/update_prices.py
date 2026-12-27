@@ -26,12 +26,17 @@ def get_json(url, timeout=25):
         return json.loads(res.read().decode('utf-8'))
 
 
-def to_sym(code):
+def candidates(code, prev_sym=None):
+    """야후 심볼 후보 목록. 국내 6자리 코드는 .KS(코스피)와 .KQ(코스닥)를 모두 시도한다."""
     if '=' in code or '.' in code or code.startswith('^'):
-        return code
+        return [code]
     if re.fullmatch(r'\d[0-9A-Z]{5}', code):
-        return code + '.KS'
-    return code
+        base = [code + '.KS', code + '.KQ']
+        if prev_sym in base:
+            base.remove(prev_sym)
+            base.insert(0, prev_sym)
+        return base
+    return [code]
 
 
 def load_codes_from_firebase():
@@ -94,6 +99,17 @@ def fetch_history(sym, start, end):
     raise last_err
 
 
+def fetch_any(cands, start, end):
+    """후보 심볼을 순서대로 시도해 처음 성공한 (심볼, 결과)를 반환한다."""
+    last_err = None
+    for sym in cands:
+        try:
+            return sym, fetch_history(sym, start, end)
+        except Exception as e:
+            last_err = e
+    raise last_err
+
+
 def main():
     old = {}
     if os.path.exists(OUT):
@@ -123,9 +139,9 @@ def main():
             start = (dt.date.fromisoformat(max(prev_closes)) - dt.timedelta(days=OVERLAP_DAYS)).isoformat()
         else:
             start = first_start
-        sym = to_sym(code)
+        cands = candidates(code, prev.get('sym'))
         try:
-            res = fetch_history(sym, start, end)
+            sym, res = fetch_any(cands, start, end)
             merged = dict(prev_closes)
             before = len(merged)
             merged.update(res['closes'])
@@ -139,7 +155,7 @@ def main():
             failed.append(code)
             if prev:
                 symbols[code] = prev
-            print(f'FAIL {code} ({sym}): {e}')
+            print(f'FAIL {code} ({", ".join(cands)}): {e}')
         time.sleep(0.5)
 
     out = {
