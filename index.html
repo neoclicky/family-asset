@@ -32,6 +32,9 @@ details.card summary{cursor:pointer;color:var(--sub);font-size:13px;font-weight:
 .chip{border:1px solid var(--line);background:#fff;color:var(--ink);padding:6px 12px;border-radius:999px;cursor:pointer;font-size:13px}
 .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .qline{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.period-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:16px}
+.custom-range{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.custom-range input{width:auto;padding:6px 8px}
 .boxes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
 .boxes.acc{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
 .box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer}
@@ -60,6 +63,11 @@ details.card summary{cursor:pointer;color:var(--sub);font-size:13px;font-weight:
 .top3 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 9px}
 .top3 .row2{display:flex;justify-content:space-between;font-size:12px;margin-top:2px}
 .bar-h{position:relative;height:70px;margin-top:14px}
+.bar-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 14px;margin-top:10px}
+.lg{display:flex;align-items:center;gap:6px;font-size:12px;min-width:0}
+.lg .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 9px}
+.lg .lgn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lg .lgp{font-weight:700}
 .trend-h{position:relative;height:380px}
 .tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -113,13 +121,6 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
   <div class="verify" id="verifyLine"></div>
   <div class="toolbar">
     <div class="chips" id="ownerChips"></div>
-    <div class="chips" id="periodChips"></div>
-  </div>
-  <div class="toolbar">
-    <div id="customRange" style="display:none;gap:6px;align-items:center;flex-wrap:wrap">
-      <input type="date" id="cS" style="width:auto"> ~ <input type="date" id="cE" style="width:auto">
-      <button class="btn sm" onclick="applyCustom()">적용</button>
-    </div>
     <div class="qline"><span id="quoteLine"></span><button class="btn sm ghost" onclick="refreshAll()">데이터 새로고침</button></div>
   </div>
 
@@ -146,6 +147,19 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
         <div class="top3" id="top3"></div>
       </div>
       <div class="bar-h"><canvas id="shareBar"></canvas></div>
+      <div class="bar-legend" id="barLegend"></div>
+      <div class="note" id="donutNote"></div>
+    </div>
+  </div>
+
+  <div class="period-bar">
+    <div class="chips" id="periodChips"></div>
+    <div class="custom-range">
+      <span class="muted small">직접입력</span>
+      <input type="date" id="cS">
+      <span class="muted">~</span>
+      <input type="date" id="cE">
+      <button class="btn sm" onclick="applyCustom()">적용</button>
     </div>
   </div>
 
@@ -655,8 +669,19 @@ function renderHist(){
 /* ---------- 선택 상태 ---------- */
 function setOwner(u){ui.owner=u;ui.acc=null;render();}
 function setAcc(a){ui.acc=ui.acc===a?null:a;render();}
-function setPeriod(p){ui.period=p;$('customRange').style.display=p==='C'?'flex':'none';render();}
-function applyCustom(){ui.pStart=$('cS').value;ui.pEnd=$('cE').value;ui.period='C';render();}
+function setPeriod(p){
+  ui.period=p;
+  if(p==='C'){
+    if(!ui.pStart) ui.pStart=S.tx.length?S.tx.map(t=>t.date).sort()[0]:todayISO();
+    if(!ui.pEnd) ui.pEnd=todayISO();
+  }
+  render();
+}
+function applyCustom(){
+  const s=$('cS').value,e=$('cE').value;
+  if(!s||!e){alert('시작일과 종료일을 모두 입력하십시오.');return;}
+  ui.pStart=s;ui.pEnd=e;ui.period='C';render();
+}
 function setHoldSort(k){ui.holdSort=k;render();}
 function showTab(t){
   ui.tab=t;
@@ -679,7 +704,7 @@ function ownerBox(u,s){
   return `<div class="box ${ui.owner===u?'on':''}" onclick="setOwner('${u}')"><div class="bn">${u}</div><div class="bl">총 투자금액</div><div class="bv">${won(s.inv)}</div><div class="bl">평가금액</div><div class="bv">${won(s.ev)}</div><div class="bl">평가손익 · 수익률</div><div class="bv ${negCls(s.pl)}">${won(s.pl)} · ${pct(s.ret)}</div></div>`;
 }
 function accBox(a,s){
-  return `<div class="box ${ui.acc===a?'on':''}" onclick="setAcc('${a}')"><div class="bn">${a}</div><div class="bl">총 투자금액</div><div class="bv">${won(s.inv)}</div><div class="bl">평가손익</div><div class="bv ${negCls(s.pl)}">${won(s.pl)}</div><div class="bl">수익률</div><div class="bv ${negCls(s.ret)}">${pct(s.ret)}</div></div>`;
+  return `<div class="box ${ui.acc===a?'on':''}" onclick="setAcc('${a}')"><div class="bn">${a}</div><div class="bl">총 투자금액</div><div class="bv">${won(s.inv)}</div><div class="bl">평가금액</div><div class="bv">${won(s.ev)}</div><div class="bl">평가손익</div><div class="bv ${negCls(s.pl)}">${won(s.pl)}</div><div class="bl">수익률</div><div class="bv ${negCls(s.ret)}">${pct(s.ret)}</div></div>`;
 }
 function holdRows(owner){
   const today=todayISO();
@@ -715,6 +740,10 @@ function render(){
   $('ownerChips').innerHTML=['ALL',...USERS].map(u=>`<button class="chip ${ui.owner===u?'on':''}" onclick="setOwner('${u}')">${u==='ALL'?'전체':u}</button>`).join('');
   $('periodChips').innerHTML=[['ALL','전체'],['W','주간'],['M','월간'],['Y','연간'],['C','직접입력']]
     .map(([k,l])=>`<button class="chip ${ui.period===k?'on':''}" onclick="setPeriod('${k}')">${l}</button>`).join('');
+  if(ui.period==='C'){
+    if(!$('cS').value) $('cS').value=pr.start;
+    if(!$('cE').value) $('cE').value=pr.end;
+  }
   $('ownerBoxes').innerHTML=USERS.map(u=>ownerBox(u,snapshot(u,today,null))).join('');
   $('accBoxes').innerHTML=ACCTS.map(a=>accBox(a,snapshot(owner,today,a))).join('');
 
@@ -745,17 +774,23 @@ function render(){
     ['최대낙폭 (MDD)',mdd==null?'-':mdd.toFixed(2)+'%',mdd]
   ];
   $('kpiBox').innerHTML=kp.map(([l,t,n])=>`<div class="kpi"><div class="l">${l}</div><div class="v ${n==null?'':negCls(n)}">${t}</div></div>`).join('');
-  $('kpiNote').textContent=`${pr.start} ~ ${pr.end} 기준. 연평균 수익률은 투자원금 대비 누적 수익률을 기간 일수로 연율화한 값이며 30일 미만은 '-'로 표시합니다. 최대낙폭은 수익률 지수의 기간 내 최고점 대비 최대 하락률입니다.`;
+  $('kpiNote').textContent=`${pr.start} ~ ${pr.end} 기준. 기간 실현손익·배당금·순입금, 연평균 수익률, 최대낙폭은 선택한 기간에 따라 바뀝니다. 연평균 수익률은 투자원금 대비 누적 수익률을 기간 일수로 연율화한 값이며 30일 미만은 '-'로 표시합니다. 최대낙폭은 수익률 지수의 기간 내 최고점 대비 최대 하락률입니다.`;
 
   const items=nameRows(owner,ui.acc);
   const tot=items.reduce((s,i)=>s+i.value,0);
   const cols=items.map((_,i)=>PAL[i%PAL.length]);
   $('dVal').textContent=tot?eok(tot):'-';
   $('dRet').innerHTML=`<span class="${negCls(snap.ret)}">${pct(snap.ret)}</span>`;
+  $('donutNote').textContent=`기준: 조회일(${today}) 보유 종목 · 투자자·계좌 선택에 따라 변경됩니다. 조회 기간 설정은 보유 구성에 영향을 주지 않습니다.`;
   if(items.length){
     mkChart('donut',{type:'doughnut',data:{labels:items.map(i=>i.name),datasets:[{data:items.map(i=>i.value),backgroundColor:cols,borderWidth:0}]},options:{maintainAspectRatio:false,cutout:'68%',plugins:{legend:{display:false}}}});
     mkChart('shareBar',{type:'bar',data:{labels:[''],datasets:items.map((it,k)=>({label:it.name,data:[tot?it.value/tot*100:0],backgroundColor:cols[k],borderWidth:0,barThickness:34}))},options:{indexAxis:'y',maintainAspectRatio:false,scales:{x:{stacked:true,min:0,max:100,ticks:{callback:v=>v+'%'}},y:{stacked:true,display:false}},plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.dataset.label+' '+c.parsed.x.toFixed(2)+'%'}}}}});
-  } else { killChart('donut'); killChart('shareBar'); }
+    $('barLegend').innerHTML=items.slice(0,5).map((i,k)=>`<div class="lg"><span class="dot" style="background:${cols[k]}"></span><span class="lgn">${esc(i.name)}</span><span class="lgp">${tot?(i.value/tot*100).toFixed(2):'0.00'}%</span></div>`).join('')
+      +(items.length>5?`<div class="lg muted"><span class="lgn">외 ${items.length-5}개 종목</span></div>`:'');
+  } else {
+    killChart('donut');killChart('shareBar');
+    $('barLegend').innerHTML='';
+  }
   $('top3').innerHTML=items.length
     ?'<div class="small muted" style="margin-bottom:4px">비중 상위 3</div>'+items.slice(0,3).map((i,k)=>{
         const r=i.inv>0?(i.value-i.inv)/i.inv*100:null;
@@ -774,7 +809,7 @@ function render(){
       {label:'총 투자금액',data:pick(tr.inv).map(v=>v/1e8),borderColor:'#1D1E1C',borderWidth:2,pointRadius:0,stepped:true,yAxisID:'y'},
       {label:'평가금액',data:pick(tr.ev).map(v=>v==null?null:v/1e8),borderColor:'#2E6B4A',borderWidth:1.2,backgroundColor:'rgba(61,122,87,0.15)',fill:'origin',pointRadius:0,yAxisID:'y',segment:{borderDash:dashIfPartial}},
       {label:'포트폴리오 수익률',data:pick(tr.ret),borderColor:'#D97A2B',borderWidth:1.2,pointRadius:0,yAxisID:'y1',segment:{borderDash:dashIfPartial}},
-      {label:'SPY 수익률',data:pick(tr.spy),borderColor:'#9E9E9E',borderWidth:1.2,borderDash:[5,4],pointRadius:0,yAxisID:'y1'}
+      {label:'SPY 수익률',data:pick(tr.spy),borderColor:'#2F6FB0',borderWidth:1.8,pointRadius:0,yAxisID:'y1'}
     ]},options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       scales:{y:{position:'left',ticks:{callback:v=>v.toFixed(2)+'억원'}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10,autoSkip:true}}},
       plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:c=>{const v=c.parsed.y;if(v==null) return c.dataset.label+' -';return c.dataset.label+' '+(c.datasetIndex<2?v.toFixed(2)+'억원':v.toFixed(2)+'%');}}}}}});
