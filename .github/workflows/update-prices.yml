@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+
 jobs:
   update-prices:
     runs-on: ubuntu-latest
@@ -35,5 +39,11 @@ jobs:
             echo "변경 없음"
           else
             git commit -m "시세 자동 갱신 $(date -u +%Y-%m-%d)"
-            git push
+            for i in 1 2 3; do
+              if git pull --rebase origin main && git push; then
+                exit 0
+              fi
+              sleep 5
+            done
+            exit 1
           fi
