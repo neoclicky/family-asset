@@ -69,11 +69,19 @@ details.card summary{cursor:pointer;color:var(--sub);font-size:13px;font-weight:
 .lg .lgn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lg .lgp{font-weight:700}
 .heat{position:relative;width:100%;height:400px;background:#F4F4F2;border-radius:10px;overflow:hidden}
-.ht{position:absolute;box-sizing:border-box;border:1px solid #F4F4F2;padding:6px 8px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;cursor:default}
-.ht .hn{font-weight:700;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ht .hp{font-size:12px;font-weight:600}
+.ht{position:absolute;box-sizing:border-box;border:1px solid #F4F4F2;padding:6px 8px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;cursor:pointer;color:#FFFFFF;text-shadow:0 1px 2px rgba(0,0,0,.35)}
+.ht.sel{outline:3px solid #1D1E1C;outline-offset:-3px}
+.ht .hn{font-weight:700;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#FFFFFF}
+.ht .hv{font-size:11px;line-height:1.3;color:#FFFFFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht .hp{font-size:12px;font-weight:700;color:#FFFFFF}
 .heat-legend{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--sub)}
 .heat-legend .sw{width:34px;height:14px;border-radius:3px;display:inline-block}
+.hm-detail{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--soft)}
+.hm-detail .hd-title{font-size:14px;font-weight:700;margin-bottom:8px}
+.hm-detail .hd-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.hm-detail .hd-item{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.hm-detail .hd-l{font-size:12px;color:var(--sub)}
+.hm-detail .hd-v{font-size:14px;font-weight:700;margin-top:2px;word-break:keep-all}
 .trend-h{position:relative;height:380px}
 .tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -109,6 +117,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
   .trend-h{height:300px}
   .heat{height:300px}
   header h1{font-size:16px}
+  .hm-detail .hd-grid{grid-template-columns:1fr 1fr}
 }
 @media(max-width:520px){
   main{padding:10px}
@@ -117,6 +126,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
   .boxes{grid-template-columns:1fr 1fr;gap:8px}
   .heat{height:260px}
   .ht .hn{font-size:11px}
+  .ht .hv{font-size:10px}
 }
 </style>
 </head>
@@ -172,6 +182,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
     <h2>보유 종목 히트맵 (타일 크기: 평가금액 · 색: 전일 대비 등락)</h2>
     <div class="heat" id="heatBox"></div>
     <div class="heat-legend" id="heatLegend"></div>
+    <div class="hm-detail" id="heatDetail"></div>
     <div class="note" id="heatNote"></div>
   </div>
 
@@ -315,10 +326,14 @@ const TYPES=['매수','매도','배당금','현금입금','현금출금'];
 const PAL=['#2F3B35','#8FA89A','#D8B98C','#A9B8C9','#C9C2B5','#6E8377','#E2D3BC','#7C8793','#BFD0C4','#B07D5B','#D6D9D4','#4F5B66'];
 const TYPE_MAP={'매수':'매수','BUY':'매수','매도':'매도','SELL':'매도','배당금':'배당금','배당':'배당금','DIV':'배당금','현금입금':'현금입금','입금':'현금입금','DEP':'현금입금','현금출금':'현금출금','출금':'현금출금','WD':'현금출금'};
 
+/* 히트맵 색상 설정: 기본 빨강(하락)·초록(상승). 이미지 색상값이 확인되면 여기만 바꾸십시오. */
+const HM_COLORS={up:'#1E8E4E',down:'#C8372D',flat:'#6B716D',noData:'#8E9590',capPct:3};
+
 let S={tx:[],manual:{},cloudUrl:'',savedAt:0};
 let P={updated:null,ok:0,added:0,failed:[],symbols:{}};
 let CL={};
-const ui={tab:'dash',owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:null,hUser:'ALL',hAcc:'ALL',holdSort:'val'};
+let HM=[];
+const ui={tab:'dash',owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:null,hUser:'ALL',hAcc:'ALL',holdSort:'val',heatSel:null};
 let charts={};
 let manualCodes=[];
 let cloudTimer=null;
@@ -611,10 +626,14 @@ function heatItems(owner,acc){
   s.rows.forEach(x=>{
     if(x.value==null||!(x.value>0)) return;
     const k=x.name||x.code;
-    if(!m[k]) m[k]={name:k,code:x.code,value:0,chg:dayChange(x.code)};
+    if(!m[k]) m[k]={name:k,code:x.code,value:0,qty:0,inv:0,chg:dayChange(x.code)};
     m[k].value+=x.value;
+    m[k].qty+=x.qty;
+    m[k].inv+=x.cost;
   });
-  return Object.values(m).sort((a,b)=>b.value-a.value);
+  return Object.values(m).map(it=>Object.assign(it,{
+    ret:it.inv>0?(it.value-it.inv)/it.inv*100:null
+  })).sort((a,b)=>b.value-a.value);
 }
 function squarify(nodes,W,H){
   const total=nodes.reduce((s,n)=>s+n.value,0);
@@ -650,43 +669,71 @@ function squarify(nodes,W,H){
   }
   return out;
 }
-function mixHex(a,b,t){
+function mixRgb(a,b,t){
   const pa=[1,3,5].map(i=>parseInt(a.substr(i,2),16));
   const pb=[1,3,5].map(i=>parseInt(b.substr(i,2),16));
   return 'rgb('+pa.map((v,i)=>Math.round(v+(pb[i]-v)*t)).join(',')+')';
 }
 function heatColor(p){
-  if(p==null) return '#D9D9D4';
-  const t=Math.min(1,Math.abs(p)/3);
-  return p>=0?mixHex('#E9E9E5','#3D7A57',t):mixHex('#E9E9E5','#B5524A',t);
+  if(p==null||isNaN(p)) return HM_COLORS.noData;
+  const t=Math.min(1,Math.abs(p)/HM_COLORS.capPct);
+  if(Math.abs(p)<0.005) return HM_COLORS.flat;
+  return p>0?mixRgb(HM_COLORS.flat,HM_COLORS.up,t):mixRgb(HM_COLORS.flat,HM_COLORS.down,t);
+}
+function selHeat(i){
+  const it=HM[i];
+  if(!it) return;
+  ui.heatSel=(ui.heatSel===it.name)?null:it.name;
+  renderHeat(ui.owner,ui.acc);
+}
+function renderHeatDetail(){
+  const box=$('heatDetail');
+  const it=HM.find(x=>x.name===ui.heatSel);
+  if(!it){
+    box.innerHTML='<div class="muted small">타일을 누르면 종목명, 조회일 기준 평가금액, 보유수량, 조회일 기준 수익률이 표시됩니다.</div>';
+    return;
+  }
+  box.innerHTML=`<div class="hd-title">${esc(it.name)}${it.code?` <span class="muted small">(${esc(it.code)})</span>`:''}</div>`+
+    `<div class="hd-grid">`+
+    `<div class="hd-item"><div class="hd-l">종목명</div><div class="hd-v">${esc(it.name)}</div></div>`+
+    `<div class="hd-item"><div class="hd-l">조회일 기준 평가금액</div><div class="hd-v">${won(it.value)}</div></div>`+
+    `<div class="hd-item"><div class="hd-l">보유수량</div><div class="hd-v">${fmtN(it.qty,'')}주</div></div>`+
+    `<div class="hd-item"><div class="hd-l">조회일 기준 수익률</div><div class="hd-v ${negCls(it.ret)}">${pct(it.ret)}</div></div>`+
+    `</div>`;
 }
 function renderHeat(owner,acc){
   const box=$('heatBox');
   const items=heatItems(owner,acc);
+  HM=items;
+  if(ui.heatSel&&!items.some(x=>x.name===ui.heatSel)) ui.heatSel=null;
   if(!items.length){
     box.innerHTML='<div class="muted" style="padding:20px">보유 종목이 없습니다</div>';
     $('heatLegend').innerHTML='';
     $('heatNote').textContent='';
+    renderHeatDetail();
     return;
   }
   const W=1000,H=400;
-  const rects=squarify(items.map(n=>Object.assign({},n)),W,H);
+  const rects=squarify(items.map((n,i)=>Object.assign({},n,{idx:i})),W,H);
   box.innerHTML=rects.map(r=>{
     const n=r.n;
     const bg=heatColor(n.chg);
-    const tc=(n.chg!=null&&Math.abs(n.chg)>=1.5)?'#FFFFFF':'#1D1E1C';
     const showName=r.w>=90&&r.h>=36;
+    const showVal=r.w>=120&&r.h>=70;
     const showPct=r.w>=60&&r.h>=30;
     const chgTxt=n.chg==null?'-':pct(n.chg);
-    const tip=`${n.name} · 평가금액 ${won(n.value)} · 전일 대비 ${chgTxt}`;
-    return `<div class="ht" title="${esc(tip)}" style="left:${(r.x/W*100).toFixed(3)}%;top:${(r.y/H*100).toFixed(3)}%;width:${(r.w/W*100).toFixed(3)}%;height:${(r.h/H*100).toFixed(3)}%;background:${bg};color:${tc}">`
+    const tip=`${n.name} · 평가금액 ${won(n.value)} · 보유 ${fmtN(n.qty,'')}주 · 전일 대비 ${chgTxt}`;
+    const sel=ui.heatSel===n.name?' sel':'';
+    return `<div class="ht${sel}" title="${esc(tip)}" onclick="selHeat(${n.idx})" style="left:${(r.x/W*100).toFixed(3)}%;top:${(r.y/H*100).toFixed(3)}%;width:${(r.w/W*100).toFixed(3)}%;height:${(r.h/H*100).toFixed(3)}%;background:${bg}">`
       +(showName?`<div class="hn">${esc(n.name)}</div>`:'<div></div>')
+      +(showVal?`<div class="hv">${won(n.value)}<br>${fmtN(n.qty,'')}주</div>`:'')
       +(showPct?`<div class="hp">${chgTxt}</div>`:'')
       +`</div>`;
   }).join('');
-  const steps=[-3,-1.5,0,1.5,3];
-  $('heatLegend').innerHTML='<span>등락</span>'+steps.map(v=>`<span class="sw" style="background:${heatColor(v)}"></span>`).join('')+'<span>−3% 이하 · 0% · +3% 이상</span>';
-  $('heatNote').textContent=`기준: 조회일(${todayISO()}) 보유 종목, 타일 크기는 평가금액, 색은 시세 기준일의 전일 대비 등락률입니다. 투자자·계좌 선택에 따라 바뀝니다. 전일 종가가 없는 종목은 회색으로 표시합니다.`;
+  const steps=[-HM_COLORS.capPct,-HM_COLORS.capPct/2,0,HM_COLORS.capPct/2,HM_COLORS.capPct];
+  $('heatLegend').innerHTML='<span>등락</span>'+steps.map(v=>`<span class="sw" style="background:${heatColor(v)}"></span>`).join('')+`<span>−${HM_COLORS.capPct}% 이하 · 0% · +${HM_COLORS.capPct}% 이상</span>`;
+  $('heatNote').textContent=`기준: 조회일(${todayISO()}) 보유 종목. 타일 크기는 평가금액, 색은 시세 기준일의 전일 대비 등락률입니다(빨강 하락 · 초록 상승). 투자자·계좌 선택에 따라 바뀌며, 전일 종가가 없는 종목은 회색으로 표시합니다.`;
+  renderHeatDetail();
 }
 
 /* ---------- 거래 검증 · 입력 ---------- */
