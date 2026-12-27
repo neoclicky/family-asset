@@ -243,6 +243,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
       <button class="btn ghost" onclick="pullCloud(false)">클라우드에서 불러오기</button>
     </div>
     <div class="note" id="cloudMsg"></div>
+    <div class="actions"><button class="btn or" onclick="forcePush()">지금 클라우드에 저장</button></div>
   </div>
 
   <div class="card">
@@ -884,6 +885,17 @@ function saveCloudUrl(){
   S.cloudUrl=u;save(true);
   setMsg('cloudMsg',u?'주소 저장됨. 불러오는 중...':'동기화 해제됨');
   if(u) pullCloud(true);
+}
+  async function forcePush(){
+  if(!S.cloudUrl){setMsg('cloudMsg','먼저 주소를 저장하십시오.');return;}
+  try{
+    const sm={};Object.entries(S.manual||{}).forEach(([c,v])=>{sm[safeKey(c)]=v;});
+    S.savedAt=Date.now();
+    try{localStorage.setItem(KEY,JSON.stringify({tx:S.tx,manual:S.manual,cloudUrl:S.cloudUrl,savedAt:S.savedAt}));}catch(e){}
+    const r=await fetch(S.cloudUrl+'/family.json',{method:'PUT',body:JSON.stringify({tx:S.tx,manual:sm,savedAt:S.savedAt})});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    setMsg('cloudMsg','Firebase 저장 완료 '+new Date().toLocaleTimeString('ko-KR')+' (거래 '+S.tx.length+'건)');
+  }catch(e){setMsg('cloudMsg','저장 실패: '+e.message);}
 }
 function pushCloud(){
   clearTimeout(cloudTimer);
