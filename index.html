@@ -68,6 +68,12 @@ details.card summary{cursor:pointer;color:var(--sub);font-size:13px;font-weight:
 .lg .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 9px}
 .lg .lgn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lg .lgp{font-weight:700}
+.heat{position:relative;width:100%;height:400px;background:#F4F4F2;border-radius:10px;overflow:hidden}
+.ht{position:absolute;box-sizing:border-box;border:1px solid #F4F4F2;padding:6px 8px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;cursor:default}
+.ht .hn{font-weight:700;font-size:13px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht .hp{font-size:12px;font-weight:600}
+.heat-legend{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--sub)}
+.heat-legend .sw{width:34px;height:14px;border-radius:3px;display:inline-block}
 .trend-h{position:relative;height:380px}
 .tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -101,6 +107,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
   .kpis{grid-template-columns:1fr 1fr}
   .donut-box{width:220px;height:220px;flex-basis:220px}
   .trend-h{height:300px}
+  .heat{height:300px}
   header h1{font-size:16px}
 }
 @media(max-width:520px){
@@ -108,6 +115,8 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
   .hero .big{font-size:22px}
   form.f{grid-template-columns:1fr}
   .boxes{grid-template-columns:1fr 1fr;gap:8px}
+  .heat{height:260px}
+  .ht .hn{font-size:11px}
 }
 </style>
 </head>
@@ -157,6 +166,13 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
       <div class="bar-legend" id="barLegend"></div>
       <div class="note" id="donutNote"></div>
     </div>
+  </div>
+
+  <div class="card">
+    <h2>보유 종목 히트맵 (타일 크기: 평가금액 · 색: 전일 대비 등락)</h2>
+    <div class="heat" id="heatBox"></div>
+    <div class="heat-legend" id="heatLegend"></div>
+    <div class="note" id="heatNote"></div>
   </div>
 
   <div class="period-bar">
@@ -576,6 +592,103 @@ function nameRows(owner,acc){
   return Object.values(m).filter(i=>i.value>0).sort((a,b)=>b.value-a.value);
 }
 
+/* ---------- 히트맵 (보유 종목 · 평가금액 크기 · 전일 대비 등락) ---------- */
+function dayChange(code){
+  const a=closesOf(code);
+  const cur=curPrice(code);
+  if(!a.length||cur==null) return null;
+  const last=a[a.length-1][1];
+  let prev;
+  if(Math.abs(cur-last)<1e-9){
+    if(a.length<2) return null;
+    prev=a[a.length-2][1];
+  } else prev=last;
+  return prev>0?(cur/prev-1)*100:null;
+}
+function heatItems(owner,acc){
+  const s=snapshot(owner,todayISO(),acc);
+  const m={};
+  s.rows.forEach(x=>{
+    if(x.value==null||!(x.value>0)) return;
+    const k=x.name||x.code;
+    if(!m[k]) m[k]={name:k,code:x.code,value:0,chg:dayChange(x.code)};
+    m[k].value+=x.value;
+  });
+  return Object.values(m).sort((a,b)=>b.value-a.value);
+}
+function squarify(nodes,W,H){
+  const total=nodes.reduce((s,n)=>s+n.value,0);
+  if(!total) return [];
+  const k=W*H/total;
+  const items=nodes.map(n=>({n,a:n.value*k}));
+  const out=[];
+  let x=0,y=0,w=W,h=H,i=0;
+  const worst=(row,side)=>{
+    const s=row.reduce((t,r)=>t+r.a,0);
+    let mx=0,mn=Infinity;
+    row.forEach(r=>{mx=Math.max(mx,r.a);mn=Math.min(mn,r.a);});
+    return Math.max(side*side*mx/(s*s),(s*s)/(side*side*mn));
+  };
+  while(i<items.length){
+    const side=Math.min(w,h);
+    let row=[items[i]];i++;
+    while(i<items.length){
+      const cand=[...row,items[i]];
+      if(worst(cand,side)<=worst(row,side)){row=cand;i++;}
+      else break;
+    }
+    const s=row.reduce((t,r)=>t+r.a,0);
+    if(w>=h){
+      const cw=s/h;let yy=y;
+      row.forEach(r=>{const rh=r.a/cw;out.push({n:r.n,x,y:yy,w:cw,h:rh});yy+=rh;});
+      x+=cw;w-=cw;
+    }else{
+      const rh=s/w;let xx=x;
+      row.forEach(r=>{const rw=r.a/rh;out.push({n:r.n,x:xx,y,w:rw,h:rh});xx+=rw;});
+      y+=rh;h-=rh;
+    }
+  }
+  return out;
+}
+function mixHex(a,b,t){
+  const pa=[1,3,5].map(i=>parseInt(a.substr(i,2),16));
+  const pb=[1,3,5].map(i=>parseInt(b.substr(i,2),16));
+  return 'rgb('+pa.map((v,i)=>Math.round(v+(pb[i]-v)*t)).join(',')+')';
+}
+function heatColor(p){
+  if(p==null) return '#D9D9D4';
+  const t=Math.min(1,Math.abs(p)/3);
+  return p>=0?mixHex('#E9E9E5','#3D7A57',t):mixHex('#E9E9E5','#B5524A',t);
+}
+function renderHeat(owner,acc){
+  const box=$('heatBox');
+  const items=heatItems(owner,acc);
+  if(!items.length){
+    box.innerHTML='<div class="muted" style="padding:20px">보유 종목이 없습니다</div>';
+    $('heatLegend').innerHTML='';
+    $('heatNote').textContent='';
+    return;
+  }
+  const W=1000,H=400;
+  const rects=squarify(items.map(n=>Object.assign({},n)),W,H);
+  box.innerHTML=rects.map(r=>{
+    const n=r.n;
+    const bg=heatColor(n.chg);
+    const tc=(n.chg!=null&&Math.abs(n.chg)>=1.5)?'#FFFFFF':'#1D1E1C';
+    const showName=r.w>=90&&r.h>=36;
+    const showPct=r.w>=60&&r.h>=30;
+    const chgTxt=n.chg==null?'-':pct(n.chg);
+    const tip=`${n.name} · 평가금액 ${won(n.value)} · 전일 대비 ${chgTxt}`;
+    return `<div class="ht" title="${esc(tip)}" style="left:${(r.x/W*100).toFixed(3)}%;top:${(r.y/H*100).toFixed(3)}%;width:${(r.w/W*100).toFixed(3)}%;height:${(r.h/H*100).toFixed(3)}%;background:${bg};color:${tc}">`
+      +(showName?`<div class="hn">${esc(n.name)}</div>`:'<div></div>')
+      +(showPct?`<div class="hp">${chgTxt}</div>`:'')
+      +`</div>`;
+  }).join('');
+  const steps=[-3,-1.5,0,1.5,3];
+  $('heatLegend').innerHTML='<span>등락</span>'+steps.map(v=>`<span class="sw" style="background:${heatColor(v)}"></span>`).join('')+'<span>−3% 이하 · 0% · +3% 이상</span>';
+  $('heatNote').textContent=`기준: 조회일(${todayISO()}) 보유 종목, 타일 크기는 평가금액, 색은 시세 기준일의 전일 대비 등락률입니다. 투자자·계좌 선택에 따라 바뀝니다. 전일 종가가 없는 종목은 회색으로 표시합니다.`;
+}
+
 /* ---------- 거래 검증 · 입력 ---------- */
 function validate(t){
   if(!t) return '입력 형식을 확인하십시오';
@@ -855,6 +968,8 @@ function render(){
         return `<div class="it"><div class="nm"><span class="dot" style="background:${cols[k]}"></span>${esc(i.name)}</div><div class="row2"><span>${won(i.value)}</span><span class="${negCls(r)}">${pct(r)}</span></div></div>`;
       }).join('')
     :'<div class="muted">보유 종목이 없습니다</div>';
+
+  renderHeat(owner,ui.acc);
 
   if(tr){
     const idx=[];
