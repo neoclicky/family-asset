@@ -87,6 +87,13 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
 .filters select{width:auto;min-width:120px}
+.combo{position:relative}
+.cbox{display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #D6D6D2;border-radius:9px;max-height:280px;overflow-y:auto;box-shadow:0 8px 20px rgba(0,0,0,.10);margin-top:4px}
+.citem{padding:8px 10px;cursor:pointer;font-size:13px;display:flex;gap:10px;align-items:center;border-bottom:1px solid var(--line)}
+.citem:last-child{border-bottom:0}
+.citem:hover{background:var(--soft)}
+.citem b{min-width:76px;color:var(--ink);font-weight:700}
+.citem span{color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:900px){
   .grid2{grid-template-columns:1fr}
   .boxes{grid-template-columns:1fr 1fr}
@@ -191,8 +198,16 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
       <div><label>투자자</label><select id="f-user"></select></div>
       <div><label>계좌</label><select id="f-acct"></select></div>
       <div><label>구분</label><select id="f-type" onchange="onTypeChange()"></select></div>
-      <div><label>종목명 (기존 목록 선택 가능)</label><input id="f-name" list="nameList" oninput="onNameInput()" placeholder="종목명 선택 또는 입력"><datalist id="nameList"></datalist></div>
-      <div><label>종목코드</label><input id="f-code" list="codeList" onchange="onCodeInput()" placeholder="예: 379810 / QLD"><datalist id="codeList"></datalist></div>
+      <div class="combo">
+        <label>종목명 (목록 선택 또는 검색)</label>
+        <input id="f-name" autocomplete="off" placeholder="종목명 검색 또는 선택" onfocus="showCombo('name')" oninput="onNameInput()" onblur="hideComboLater()">
+        <div class="cbox" id="cbox-name"></div>
+      </div>
+      <div class="combo">
+        <label>종목코드 (목록 선택 또는 검색)</label>
+        <input id="f-code" autocomplete="off" placeholder="예: 379810 / QLD" onfocus="showCombo('code')" oninput="onCodeInput()" onblur="hideComboLater()">
+        <div class="cbox" id="cbox-code"></div>
+      </div>
       <div><label>통화</label><select id="f-cur" onchange="onCurChange()"><option>KRW</option><option>USD</option></select></div>
       <div><label>환율 (USD일 때)</label><input type="number" id="f-fx" step="0.01"></div>
       <div><label id="lbl-price">단가</label><input type="number" id="f-price" step="0.0001"></div>
@@ -202,7 +217,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
       <button class="btn or" id="f-submit" onclick="submitTx()">저장</button>
       <button class="btn ghost" onclick="resetForm()">입력 초기화</button>
     </div>
-    <div class="note">현금입금·현금출금은 금액을 단가 칸에 입력하며 수량은 자동으로 1이 됩니다. 배당금은 주당 배당금을 단가 칸, 보유수량을 수량 칸에 입력합니다. 새 종목의 시세는 다음 자동 수집(또는 GitHub Actions 수동 실행) 후 반영됩니다.</div>
+    <div class="note">현금입금·현금출금은 금액을 단가 칸에 입력하며 수량은 자동으로 1이 됩니다. 배당금은 주당 배당금을 단가 칸, 보유수량을 수량 칸에 입력합니다. 새 종목의 시세는 다음 자동 수집(또는 GitHub Actions 수동 실행) 후 반영됩니다. 종목명 또는 종목코드 칸을 누르면 기존 거래의 종목 목록이 나타나며, 항목을 누르면 코드·종목명·통화가 함께 입력됩니다.</div>
   </div>
 
   <div class="card">
@@ -291,6 +306,7 @@ const ui={tab:'dash',owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:
 let charts={};
 let manualCodes=[];
 let cloudTimer=null;
+let comboTimer=null;
 
 /* ---------- 공통 유틸 ---------- */
 const $=id=>document.getElementById(id);
@@ -614,6 +630,7 @@ function resetForm(){
   ['f-name','f-code','f-price','f-qty','f-fx'].forEach(id=>$(id).value='');
   $('f-date').value=todayISO();
   $('f-submit').textContent='저장';
+  hideCombos();
   onTypeChange();onCurChange();
 }
 function onTypeChange(){
@@ -630,15 +647,55 @@ function onCurChange(){
   $('f-fx').disabled=!usd;
   if(usd&&!$('f-fx').value) $('f-fx').value=fxNow().toFixed(2);
 }
+
+/* ---------- 종목 선택 목록 (코드 · 종목명) ---------- */
+function knownItems(){
+  const m=new Map();
+  S.tx.forEach(t=>{
+    if(t.code&&!t.type.startsWith('현금')) m.set(t.code,{code:t.code,name:t.name||t.code,cur:t.cur});
+  });
+  return [...m.values()].sort((a,b)=>a.code.localeCompare(b.code));
+}
+function showCombo(kind){
+  const box=$('cbox-'+kind);
+  if(!box) return;
+  clearTimeout(comboTimer);
+  const q=($(kind==='code'?'f-code':'f-name').value||'').trim().toUpperCase();
+  const items=knownItems().filter(i=>!q||i.code.toUpperCase().includes(q)||i.name.toUpperCase().includes(q)).slice(0,40);
+  box.innerHTML=items.length
+    ?items.map(i=>`<div class="citem" data-c="${esc(i.code)}" onmousedown="pickItem(event,this.dataset.c)"><b>${esc(i.code)}</b><span>${esc(i.name)}</span></div>`).join('')
+    :'<div class="citem muted">일치하는 종목이 없습니다. 새 종목이면 직접 입력하십시오.</div>';
+  hideCombos(true);
+  box.style.display='block';
+}
+function hideCombos(keepTimer){
+  ['cbox-code','cbox-name'].forEach(id=>{const b=$(id);if(b) b.style.display='none';});
+}
+function hideComboLater(){
+  clearTimeout(comboTimer);
+  comboTimer=setTimeout(()=>hideCombos(),200);
+}
+function pickItem(ev,code){
+  ev.preventDefault();
+  const it=knownItems().find(i=>i.code===code);
+  if(!it) return;
+  $('f-code').value=it.code;
+  $('f-name').value=it.name;
+  $('f-cur').value=it.cur;
+  onCurChange();
+  hideCombos();
+}
 function onNameInput(){
   const nm=$('f-name').value.trim();
-  const hit=[...S.tx].reverse().find(t=>t.name===nm&&t.code);
+  const hit=knownItems().find(i=>i.name===nm);
   if(hit){$('f-code').value=hit.code;$('f-cur').value=hit.cur;onCurChange();}
+  showCombo('name');
 }
 function onCodeInput(){
   const c=$('f-code').value.trim().toUpperCase();
-  const hit=[...S.tx].reverse().find(t=>t.code===c);
+  const hit=knownItems().find(i=>i.code===c);
   if(hit){$('f-name').value=hit.name;$('f-cur').value=hit.cur;onCurChange();}
+  showCombo('code');
 }
 function editTx(id){
   const t=S.tx.find(x=>x.id===id);if(!t) return;
@@ -647,6 +704,7 @@ function editTx(id){
   $('f-name').value=t.name;$('f-code').value=t.code;$('f-cur').value=t.cur;
   $('f-fx').value=t.cur==='USD'?t.fx:'';
   $('f-price').value=t.price;$('f-qty').value=t.qty;
+  hideCombos();
   onTypeChange();onCurChange();
   $('f-submit').textContent='수정 저장';
   showTab('input');
@@ -856,9 +914,6 @@ function render(){
     `<div class="note">계산 검증: ${checks.length?checks.map(esc).join('<br>'):'모든 항목 통과'}</div>`+
     `<div class="note">시세 없는 종목: ${missing.length?esc(missing.join(', ')):'없음'} (해당 종목은 추이에서 투자원금으로 평가되며, 해당 날은 점선으로 표시됩니다)</div>`+
     `<div class="note">자동 시세 실패 종목(마지막 수집 기준): ${P.failed.length?esc(P.failed.join(', ')):'없음'}</div>`;
-
-  $('nameList').innerHTML=[...new Set(S.tx.filter(t=>t.name&&!t.type.startsWith('현금')).map(t=>t.name))].map(n=>`<option value="${esc(n)}">`).join('');
-  $('codeList').innerHTML=[...new Set(S.tx.filter(t=>t.code).map(t=>t.code))].map(c=>`<option value="${esc(c)}">`).join('');
 
   manualCodes=heldCodes.slice().sort();
   $('manualTbl').innerHTML=`<tr><th>종목코드</th><th>종목명</th><th>현재 적용 가격</th><th>출처</th><th>기준일</th><th>현재가 입력</th><th>기준일 입력</th><th></th></tr>`+
