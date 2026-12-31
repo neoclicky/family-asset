@@ -1346,5 +1346,31 @@ async function boot(){
 }
 boot();
 </script>
+<script>
+(function(){
+  // 말풍선 숨김 + 차트 활성 점 해제
+  function hideTrendTip(){
+    var tip = document.getElementById('trendTip');   // 말풍선 요소 id (다르면 수정)
+    if(tip) tip.style.display = 'none';
+    var ch = window.trendChart;                      // 자산 추이 차트 변수명 (다르면 수정)
+    if(ch){
+      try{
+        ch.setActiveElements([]);
+        if(ch.tooltip && ch.tooltip.setActiveElements) ch.tooltip.setActiveElements([], {x:0, y:0});
+        ch.update('none');
+      }catch(e){}
+    }
+  }
+
+  // 1) 페이지 스크롤 시 말풍선 숨김 (모바일 핵심 수정)
+  window.addEventListener('scroll', hideTrendTip, {passive:true, capture:true});
+
+  // 2) 그래프 밖을 터치하면 말풍선 숨김
+  document.addEventListener('touchstart', function(e){
+    var canvas = document.getElementById('trendChart');   // 자산 추이 캔버스 id (다르면 수정)
+    if(canvas && !canvas.contains(e.target)) hideTrendTip();
+  }, {passive:true});
+})();
+</script>
 </body>
 </html>
