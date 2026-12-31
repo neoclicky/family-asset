@@ -347,7 +347,11 @@ const BASE_RATE=0.07;
 /* 자산 추이 말풍선: 커서에서 좌우 동일한 거리(px) */
 const TIP_GAP=48;
 const TIP_MOUSE={x:0,y:0};
-const EOK_LABELS=['총 투자금액','평가금액','7% 복리 기준선'];
+const EOK_LABELS=['투자원금','평가액','목표수익률(7%)'];
+
+/* 자산 추이 선 스타일: 선 두께는 모두 동일(수익률 선 기준) */
+const TREND_LW=1.2;
+const TREND_COLOR={inv:'#595959',ev:'#7DBEFF',evFill:'rgba(153,204,255,0.15)',ret:'#FF9966',spy:'#969696',target:'#BB6DFB'};
 
 let S={tx:[],manual:{},cloudUrl:'',savedAt:0};
 let P={updated:null,ok:0,added:0,failed:[],symbols:{}};
@@ -554,11 +558,11 @@ function flows(owner,start,end){
 }
 
 /* 자산 추이 시계열
-   - inv: 날짜별 총 투자금액(원가)
+   - inv: 날짜별 투자원금(원가)
    - ev/ret/spy: 조회일까지만 계산, 조회일 이후는 null
-   - base: 7% 복리 기준선. 날짜별 투자금액 증감(입금·매수 +, 매도 −)을 하루 단위로 복리 누적
-           B(d) = B(d-1) × (1.07)^(1/365) + 당일 투자금액 증감
-   - endExt: 조회 종료일이 오늘 이후이면 그 날까지 기준선을 연장 (조회일 이후 투자금액은 조회일 값 유지) */
+   - base: 목표수익률(7%) 기준선. 날짜별 투자원금 증감(입금·매수 +, 매도 −)을 하루 단위로 복리 누적
+           B(d) = B(d-1) × (1.07)^(1/365) + 당일 투자원금 증감
+   - endExt: 조회 종료일이 오늘 이후이면 그 날까지 기준선을 연장 (조회일 이후 투자원금은 조회일 값 유지) */
 function trend(owner,endExt){
   if(!S.tx.length) return null;
   const today=todayISO();
@@ -777,7 +781,22 @@ function renderHeat(owner,acc){
 }
 
 /* ---------- 자산 추이 말풍선 (외부 렌더링: 커서 좌우 동일 거리) ---------- */
-function trendTip(ctx){
+function hideChartTip(){
+  const el=$('chartTip');
+  if(el) el.style.display='none';
+}
+/* 말풍선 + 차트 활성 점 함께 해제 (스크롤·외부 터치 시 사용) */
+function resetTrendTip(){
+  hideChartTip();
+  const c=charts.trend;
+  if(!c) return;
+  try{
+    c.setActiveElements([]);
+    if(c.tooltip&&c.tooltip.setActiveElements) c.tooltip.setActiveElements([],{x:0,y:0});
+    c.update('none');
+  }catch(e){}
+}
+function trendTipRender(ctx){
   const t=ctx.tooltip;
   let el=$('chartTip');
   if(!el){el=document.createElement('div');el.id='chartTip';document.body.appendChild(el);}
@@ -803,6 +822,36 @@ function trendTip(ctx){
   top=Math.max(4,Math.min(top,window.innerHeight-h-4));
   el.style.left=left+'px';
   el.style.top=top+'px';
+}
+
+/* 터치 스크롤 대응
+   - 세로 방향 터치 이동이 감지되면 스크롤로 보고 차트의 터치 처리를 막은 뒤 말풍선을 숨김
+   - 페이지 스크롤(scroll) 이벤트에서도 말풍선을 숨김
+   - 그래프 밖을 터치하면 말풍선을 숨김 */
+let touchMode=null,touchSX=0,touchSY=0;
+function installTipGuard(){
+  window.addEventListener('scroll',()=>resetTrendTip(),{passive:true});
+  window.addEventListener('touchstart',e=>{
+    const t=e.touches&&e.touches[0];
+    if(!t) return;
+    touchMode=null;touchSX=t.clientX;touchSY=t.clientY;
+    const canvas=$('trend');
+    if(canvas&&!canvas.contains(e.target)) resetTrendTip();
+  },{capture:true,passive:true});
+  window.addEventListener('touchmove',e=>{
+    const t=e.touches&&e.touches[0];
+    if(!t) return;
+    if(touchMode===null){
+      const dx=Math.abs(t.clientX-touchSX),dy=Math.abs(t.clientY-touchSY);
+      if(dx>6||dy>6) touchMode=dy>dx?'scroll':'chart';
+    }
+    if(touchMode==='scroll'){
+      e.stopImmediatePropagation();
+      resetTrendTip();
+    }
+  },{capture:true,passive:true});
+  window.addEventListener('touchend',()=>{touchMode=null;},{capture:true,passive:true});
+  window.addEventListener('touchcancel',()=>{touchMode=null;resetTrendTip();},{capture:true,passive:true});
 }
 
 /* ---------- 거래 검증 · 입력 ---------- */
@@ -974,7 +1023,7 @@ function showTab(t){
   ui.tab=t;
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id==='tab-'+t));
-  const tp=$('chartTip');if(tp) tp.style.display='none';
+  resetTrendTip();
   if(t==='hist') renderHist();
   window.scrollTo(0,0);
 }
@@ -1126,17 +1175,17 @@ function render(){
     const partial=pick(tr.partial);
     const dashIfPartial=ctx=>partial[ctx.p1DataIndex]?[4,4]:[];
     mkChart('trend',{type:'line',data:{labels,datasets:[
-      {label:'총 투자금액',data:pick(tr.inv).map(v=>v/1e8),borderColor:'#1D1E1C',borderWidth:1.4,pointRadius:0,stepped:true,yAxisID:'y'},
-      {label:'평가금액',data:pick(tr.ev).map(v=>v==null?null:v/1e8),borderColor:'#2E6B4A',borderWidth:1.2,backgroundColor:'rgba(61,122,87,0.15)',fill:'origin',pointRadius:0,yAxisID:'y',segment:{borderDash:dashIfPartial}},
-      {label:'포트폴리오 수익률',data:pick(tr.ret),borderColor:'#D97A2B',borderWidth:1.2,pointRadius:0,yAxisID:'y1',segment:{borderDash:dashIfPartial}},
-      {label:'SPY 수익률',data:pick(tr.spy),borderColor:'#2F6FB0',borderWidth:1.8,pointRadius:0,yAxisID:'y1'},
-      {label:'7% 복리 기준선',data:pick(tr.base).map(v=>v/1e8),borderColor:'#7DB58F',backgroundColor:'#7DB58F',borderWidth:2,pointRadius:0,yAxisID:'y'}
+      {label:'투자원금',data:pick(tr.inv).map(v=>v/1e8),borderColor:TREND_COLOR.inv,borderWidth:TREND_LW,pointRadius:0,stepped:true,yAxisID:'y'},
+      {label:'평가액',data:pick(tr.ev).map(v=>v==null?null:v/1e8),borderColor:TREND_COLOR.ev,borderWidth:TREND_LW,backgroundColor:TREND_COLOR.evFill,fill:'origin',pointRadius:0,yAxisID:'y',segment:{borderDash:dashIfPartial}},
+      {label:'수익률',data:pick(tr.ret),borderColor:TREND_COLOR.ret,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y1',segment:{borderDash:dashIfPartial}},
+      {label:'SPY',data:pick(tr.spy),borderColor:TREND_COLOR.spy,borderWidth:TREND_LW,borderDash:[5,4],pointRadius:0,yAxisID:'y1'},
+      {label:'목표수익률(7%)',data:pick(tr.base).map(v=>v/1e8),borderColor:TREND_COLOR.target,backgroundColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y'}
     ]},options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       scales:{y:{position:'left',ticks:{callback:v=>v.toFixed(2)+'억원'}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10,autoSkip:true}}},
       plugins:{legend:{position:'bottom'},
-        tooltip:{enabled:false,external:trendTip}}}});
+        tooltip:{enabled:false,external:trendTipRender}}}});
     const partialCnt=idx.filter(i=>tr.partial[i]).length;
-    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가금액을 재계산하며, 수익률 = 평가금액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가금액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. SPY는 조회 시작일 종가 대비 증감률입니다. 7% 복리 기준선은 날짜별 투자금액 증감(입금·매수는 +, 매도는 −)을 연 7%(일 단위 복리)로 누적한 값이며, 조회일 이후 날짜에는 투자금액을 조회일 값으로 유지한 채 기준선만 계속 상승합니다. 조회일 이후 날짜의 평가금액·수익률·SPY는 표시하지 않습니다.`;
+    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가액을 재계산하며, 수익률 = 평가액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. SPY는 조회 시작일 종가 대비 증감률입니다. 목표수익률(7%)은 날짜별 투자원금 증감(입금·매수는 +, 매도는 −)을 연 7%(일 단위 복리)로 누적한 값이며, 조회일 이후 날짜에는 투자원금을 조회일 값으로 유지한 채 기준선만 계속 상승합니다. 조회일 이후 날짜의 평가액·수익률·SPY는 표시하지 않습니다.`;
   } else {
     killChart('trend');
     $('trendNote').textContent='거래를 입력하면 추이가 표시됩니다.';
@@ -1335,42 +1384,18 @@ async function boot(){
   initSelects();
   resetForm();
   $('cloudUrl').value=S.cloudUrl||'';
-  /* 말풍선 위치 계산용 커서 좌표 (Chart.js 기본 리스너보다 먼저 받도록 capture 사용) */
+  /* 말풍선 위치 계산용 커서 좌표 */
   const tc=$('trend');
   tc.addEventListener('mousemove',e=>{TIP_MOUSE.x=e.clientX;TIP_MOUSE.y=e.clientY;},true);
   tc.addEventListener('touchmove',e=>{const t=e.touches&&e.touches[0];if(t){TIP_MOUSE.x=t.clientX;TIP_MOUSE.y=t.clientY;}},{capture:true,passive:true});
+  tc.addEventListener('mouseleave',()=>hideChartTip());
+  installTipGuard();
   render();
   await loadPrices();
   if(S.cloudUrl) await pullCloud(true);
   render();
 }
 boot();
-</script>
-<script>
-(function(){
-  // 말풍선 숨김 + 차트 활성 점 해제
-  function hideTrendTip(){
-    var tip = document.getElementById('trendTip');   // 말풍선 요소 id (다르면 수정)
-    if(tip) tip.style.display = 'none';
-    var ch = window.trendChart;                      // 자산 추이 차트 변수명 (다르면 수정)
-    if(ch){
-      try{
-        ch.setActiveElements([]);
-        if(ch.tooltip && ch.tooltip.setActiveElements) ch.tooltip.setActiveElements([], {x:0, y:0});
-        ch.update('none');
-      }catch(e){}
-    }
-  }
-
-  // 1) 페이지 스크롤 시 말풍선 숨김 (모바일 핵심 수정)
-  window.addEventListener('scroll', hideTrendTip, {passive:true, capture:true});
-
-  // 2) 그래프 밖을 터치하면 말풍선 숨김
-  document.addEventListener('touchstart', function(e){
-    var canvas = document.getElementById('trendChart');   // 자산 추이 캔버스 id (다르면 수정)
-    if(canvas && !canvas.contains(e.target)) hideTrendTip();
-  }, {passive:true});
-})();
 </script>
 </body>
 </html>
