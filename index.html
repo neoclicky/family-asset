@@ -90,6 +90,10 @@ th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;white
 th{color:var(--sub);font-weight:600;background:var(--soft)}
 td:first-child,th:first-child{text-align:left}
 .grp td{background:#EFEFEC;font-weight:700}
+/* 사용자별 종목 수익현황: 종목 1건 = 2줄 (1행 굵게 / 2행 작고 굵기 없음) */
+.hl1{font-size:13px;font-weight:700;line-height:1.35}
+.hl2{font-size:11px;font-weight:400;color:var(--sub);line-height:1.35;margin-top:2px}
+.hl2.neg{color:var(--or)!important}
 form.f{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .f label{font-size:12px;color:var(--sub);display:block;margin-bottom:3px}
 input,select,textarea{width:100%;padding:8px 10px;border:1px solid #D6D6D2;border-radius:9px;font-size:14px;background:#fff;font-family:inherit;color:var(--ink)}
@@ -329,6 +333,17 @@ const TYPE_MAP={'매수':'매수','BUY':'매수','매도':'매도','SELL':'매�
 /* 히트맵 색상 설정: 기본 빨강(하락)·초록(상승). 이미지 색상값이 확인되면 여기만 바꾸십시오. */
 const HM_COLORS={up:'#1E8E4E',down:'#C8372D',flat:'#6B716D',noData:'#8E9590',capPct:3};
 
+/* 자산 추이 기준선: 연 복리율 */
+const BASE_RATE=0.07;
+
+/* 차트 툴팁: 커서에서 살짝 떨어져 표시 */
+if(window.Chart&&Chart.Tooltip&&Chart.Tooltip.positioners){
+  Chart.Tooltip.positioners.cursorOffset=function(items,ev){
+    if(!items.length) return false;
+    return {x:ev.x+24,y:ev.y-24};
+  };
+}
+
 let S={tx:[],manual:{},cloudUrl:'',savedAt:0};
 let P={updated:null,ok:0,added:0,failed:[],symbols:{}};
 let CL={};
@@ -532,37 +547,55 @@ function flows(owner,start,end){
   const a=replay(end,owner),b=replay(addDays(start,-1),owner);
   return {realized:a.realized-b.realized,divs:a.divs-b.divs,net:(a.dep-a.wd)-(b.dep-b.wd)};
 }
-function trend(owner){
+
+/* 자산 추이 시계열
+   - inv: 날짜별 총 투자금액(원가)
+   - ev/ret/spy: 조회일까지만 계산, 조회일 이후는 null
+   - base: 7% 복리 기준선. 날짜별 투자금액 증감(입금·매수 +, 매도 −)을 하루 단위로 복리 누적
+           B(d) = B(d-1) × (1.07)^(1/365) + 당일 투자금액 증감
+   - endExt: 조회 종료일이 오늘 이후이면 그 날까지 기준선을 연장 (조회일 이후 투자금액은 조회일 값 유지) */
+function trend(owner,endExt){
   if(!S.tx.length) return null;
-  const end=todayISO();
+  const today=todayISO();
   const first=S.tx.map(t=>t.date).sort()[0];
+  const end=(endExt&&endExt>today)?endExt:today;
   const days=[];
   for(let d=first;d<=end;d=addDays(d,1)) days.push(d);
-  const out={days,inv:[],ev:[],ret:[],partial:[],spy:[]};
+  const out={days,inv:[],ev:[],ret:[],partial:[],spy:[],base:[]};
   const spyBase=priceAt('SPY',first);
+  const rate=Math.pow(1+BASE_RATE,1/365);
+  let B=0,prevInv=0,lastInv=0;
   days.forEach(d=>{
-    const isT=d===end;
-    const r=replay(d,owner);
-    const fx=isT?fxNow():fxAt(d);
-    let invAll=0,evAll=0,any=false,miss=false;
-    for(const k in r.pos){
-      const p=r.pos[k];
-      if(p.qty<=0) continue;
-      any=true;
-      invAll+=p.cost;
-      const v=valOf(p,isT?curPrice(p.code):priceAt(p.code,d),fx);
-      if(v==null){miss=true;evAll+=p.cost;}
-      else evAll+=v;
+    const future=d>today;
+    let invAll=lastInv,evAll=null,retV=null,any=false,miss=false,spyV=null;
+    if(!future){
+      const r=replay(d,owner);
+      const fx=d===today?fxNow():fxAt(d);
+      invAll=0;evAll=0;
+      for(const k in r.pos){
+        const p=r.pos[k];
+        if(p.qty<=0) continue;
+        any=true;
+        invAll+=p.cost;
+        const v=valOf(p,d===today?curPrice(p.code):priceAt(p.code,d),fx);
+        if(v==null){miss=true;evAll+=p.cost;}
+        else evAll+=v;
+      }
+      if(any) retV=invAll>0?(evAll-invAll)/invAll*100:null;
+      else evAll=null;
+      const sp=priceAt('SPY',d);
+      spyV=(sp!=null&&spyBase)?(sp/spyBase-1)*100:null;
     }
+    const flow=invAll-prevInv;
+    B=B*rate+flow;
+    prevInv=invAll;
+    lastInv=invAll;
     out.inv.push(invAll);
-    if(!any){out.ev.push(null);out.ret.push(null);}
-    else{
-      out.ev.push(evAll);
-      out.ret.push(invAll>0?(evAll-invAll)/invAll*100:null);
-    }
+    out.ev.push(evAll);
+    out.ret.push(retV);
     out.partial.push(any&&miss);
-    const sp=priceAt('SPY',d);
-    out.spy.push((sp!=null&&spyBase)?(sp/spyBase-1)*100:null);
+    out.spy.push(spyV);
+    out.base.push(B);
   });
   return out;
 }
@@ -975,7 +1008,7 @@ function render(){
 
   const fl=flows(owner,pr.start,pr.end);
   const cum=replay(today,owner);
-  const tr=trend(owner);
+  const tr=trend(owner,pr.end);
   const trRet=tr?lastNN(tr.ret):null;
   const mdd=mddOf(tr,pr.start);
   const ann=cagr(snap.ret,pr.start,today);
@@ -1027,16 +1060,20 @@ function render(){
     const pick=arr=>idx.map(i=>arr[i]);
     const partial=pick(tr.partial);
     const dashIfPartial=ctx=>partial[ctx.p1DataIndex]?[4,4]:[];
+    const EOK_LABELS=['총 투자금액','평가금액','7% 복리 기준선'];
     mkChart('trend',{type:'line',data:{labels,datasets:[
       {label:'총 투자금액',data:pick(tr.inv).map(v=>v/1e8),borderColor:'#1D1E1C',borderWidth:2,pointRadius:0,stepped:true,yAxisID:'y'},
       {label:'평가금액',data:pick(tr.ev).map(v=>v==null?null:v/1e8),borderColor:'#2E6B4A',borderWidth:1.2,backgroundColor:'rgba(61,122,87,0.15)',fill:'origin',pointRadius:0,yAxisID:'y',segment:{borderDash:dashIfPartial}},
       {label:'포트폴리오 수익률',data:pick(tr.ret),borderColor:'#D97A2B',borderWidth:1.2,pointRadius:0,yAxisID:'y1',segment:{borderDash:dashIfPartial}},
-      {label:'SPY 수익률',data:pick(tr.spy),borderColor:'#2F6FB0',borderWidth:1.8,pointRadius:0,yAxisID:'y1'}
+      {label:'SPY 수익률',data:pick(tr.spy),borderColor:'#2F6FB0',borderWidth:1.8,pointRadius:0,yAxisID:'y1'},
+      {label:'7% 복리 기준선',data:pick(tr.base).map(v=>v/1e8),borderColor:'#5CE07A',backgroundColor:'#5CE07A',borderWidth:2,pointRadius:0,yAxisID:'y'}
     ]},options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       scales:{y:{position:'left',ticks:{callback:v=>v.toFixed(2)+'억원'}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10,autoSkip:true}}},
-      plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:c=>{const v=c.parsed.y;if(v==null) return c.dataset.label+' -';return c.dataset.label+' '+(c.datasetIndex<2?v.toFixed(2)+'억원':v.toFixed(2)+'%');}}}}}});
+      plugins:{legend:{position:'bottom'},
+        tooltip:{position:'cursorOffset',backgroundColor:'rgba(0,0,0,0.7)',titleColor:'#FFFFFF',bodyColor:'#FFFFFF',padding:10,cornerRadius:8,
+          callbacks:{label:c=>{const v=c.parsed.y;if(v==null) return c.dataset.label+' -';return c.dataset.label+' '+(EOK_LABELS.includes(c.dataset.label)?v.toFixed(2)+'억원':v.toFixed(2)+'%');}}}}}});
     const partialCnt=idx.filter(i=>tr.partial[i]).length;
-    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가금액을 재계산하며, 수익률 = 평가금액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가금액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. 툴팁의 투자금액과 평가금액도 같은 기준이며, SPY는 조회 시작일 종가 대비 증감률입니다.`;
+    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가금액을 재계산하며, 수익률 = 평가금액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가금액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. SPY는 조회 시작일 종가 대비 증감률입니다. 7% 복리 기준선은 날짜별 투자금액 증감(입금·매수는 +, 매도는 −)을 연 7%(일 단위 복리)로 누적한 값이며, 조회일 이후 날짜에는 투자금액을 조회일 값으로 유지한 채 기준선만 계속 상승합니다. 조회일 이후 날짜의 평가금액·수익률·SPY는 표시하지 않습니다.`;
   } else {
     killChart('trend');
     $('trendNote').textContent='거래를 입력하면 추이가 표시됩니다.';
@@ -1046,9 +1083,20 @@ function render(){
   $('holdSortChips').innerHTML=[['val','평가금액순'],['ret','수익률순'],['grpVal','투자자별 · 평가금액순'],['grpRet','투자자별 · 수익률순']]
     .map(([k,l])=>`<button class="chip ${mode===k?'on':''}" onclick="setHoldSort('${k}')">${l}</button>`).join('');
   $('holdTitle').textContent=`사용자별 종목 수익현황 · ${owner==='ALL'?'전체':owner}${ui.acc?' · '+ui.acc:''}`;
-  const rowHtml=x=>`<tr><td>${x.user}</td><td>${x.acct}</td><td>${esc(x.name)}</td><td>${fmtN(x.qty,'')}</td><td>${won(x.avg)}</td><td>${x.price==null?'-':fmtN(x.price,x.cur)}</td><td>${won(x.cost)}</td><td>${won(x.value)}</td><td class="${negCls(x.pl)}">${won(x.pl)}</td><td class="${negCls(x.ret)}">${pct(x.ret)}</td></tr>`;
+
+  /* 종목 1건 = 2줄 표기
+     1행(굵게): 투자자 / 종목명 / 수익률 / 투자금액 / 평균단가
+     2행(작게, 굵기 없음): 계좌 / 보유수량 / 평가손익 / 평가금액 / 현재가 */
+  const two=(a,b,cls2='')=>`<div class="hl1">${a}</div><div class="hl2 ${cls2}">${b}</div>`;
+  const rowHtml=x=>`<tr>`
+    +`<td>${two(esc(x.user),esc(x.acct))}</td>`
+    +`<td>${two(esc(x.name),fmtN(x.qty,''))}</td>`
+    +`<td>${two(`<span class="${negCls(x.ret)}">${pct(x.ret)}</span>`,`<span class="${negCls(x.pl)}">${won(x.pl)}</span>`)}</td>`
+    +`<td>${two(won(x.cost),won(x.value))}</td>`
+    +`<td>${two(won(x.avg),x.price==null?'-':fmtN(x.price,x.cur))}</td>`
+    +`</tr>`;
   let body='';
-  if(!sorted.length) body='<tr><td colspan="10" class="muted">보유 종목이 없습니다</td></tr>';
+  if(!sorted.length) body='<tr><td colspan="5" class="muted">보유 종목이 없습니다</td></tr>';
   else if(mode.startsWith('grp')){
     [...new Set(sorted.map(x=>x.user))].forEach(u=>{
       const g=sorted.filter(x=>x.user===u);
@@ -1056,11 +1104,11 @@ function render(){
       const gi=valued.reduce((s,x)=>s+x.cost,0);
       const ge=valued.reduce((s,x)=>s+x.value,0);
       const gr=gi>0?(ge-gi)/gi*100:null;
-      body+=`<tr class="grp"><td colspan="10">${u} · 투자금액 ${won(gi)} · 평가금액 ${won(ge)} · 수익률 <span class="${negCls(gr)}">${pct(gr)}</span></td></tr>`;
+      body+=`<tr class="grp"><td colspan="5">${u} · 투자금액 ${won(gi)} · 평가금액 ${won(ge)} · 수익률 <span class="${negCls(gr)}">${pct(gr)}</span></td></tr>`;
       body+=g.map(rowHtml).join('');
     });
   } else body=sorted.map(rowHtml).join('');
-  $('holdTbl').innerHTML=`<tr><th>투자자</th><th>계좌</th><th>종목명</th><th>보유수량</th><th>평균단가(원환산)</th><th>현재가</th><th>투자금액</th><th>평가금액</th><th>평가손익</th><th>수익률</th></tr>`+body;
+  $('holdTbl').innerHTML=`<tr><th>투자자<br><span class="small">계좌</span></th><th>종목명<br><span class="small">보유수량</span></th><th>수익률<br><span class="small">평가손익</span></th><th>투자금액<br><span class="small">평가금액</span></th><th>평균단가(원환산)<br><span class="small">현재가</span></th></tr>`+body;
 
   const checks=[];
   let sumU=0;USERS.forEach(u=>{sumU+=snapshot(u,today,null).ev||0;});
