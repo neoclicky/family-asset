@@ -353,6 +353,19 @@ const TIP_ORDER=['목표수익률','SPY','수익률','투자원금','평가액']
 /* 자산 추이 선 스타일: 선 두께는 모두 동일(수익률 선 기준) */
 const TREND_LW=1.2;
 const TREND_COLOR={inv:'#595959',ev:'#7DBEFF',evFill:'rgba(153,204,255,0.15)',ret:'#FF9966',spy:'#969696',target:'#BB6DFB'};
+/* 스무딩: 중심 이동평균 (창 크기 TREND_SMOOTH_WIN일) */
+const TREND_SMOOTH_WIN=7;
+function smoothSeries(arr,win){
+  const h=Math.floor(win/2);
+  return arr.map((v,i)=>{
+    if(v==null) return null;
+    let s=0,n=0;
+    for(let j=Math.max(0,i-h);j<=Math.min(arr.length-1,i+h);j++){
+      if(arr[j]!=null){s+=arr[j];n++;}
+    }
+    return n?s/n:v;
+  });
+}
 
 let S={tx:[],manual:{},cloudUrl:'',savedAt:0};
 let P={updated:null,ok:0,added:0,failed:[],symbols:{}};
@@ -807,10 +820,13 @@ function trendTipRender(ctx){
   if(t.opacity===0){el.style.display='none';return;}
   const title=(t.title||[])[0]||'';
   const chart=ctx.chart;
-  const valAt=(lab,i)=>{
+   const valAt=(lab,i)=>{
     const d=chart.data.datasets.find(x=>x.label===lab);
-    return d&&d.data?d.data[i]:null;
+    if(!d) return null;
+    const src=d.rawData||d.data;
+    return src?src[i]:null;
   };
+
   const map={};
   t.dataPoints.forEach(dp=>{map[dp.dataset.label]=dp;});
   const fmtEok=v=>v==null||isNaN(v)?'-':v.toFixed(2)+'억원';
@@ -836,7 +852,7 @@ function trendTipRender(ctx){
     } else if(lab==='SPY'){
       txt=fmtP(dp.parsed.y);
     } else {
-      txt=fmtEok(dp.parsed.y);
+           txt=fmtEok(valAt(lab,i));
     }
     rows.push(`<div class="ti">${sw(color)}${esc(lab)} ${txt}</div>`);
   });
@@ -1205,13 +1221,17 @@ function render(){
     const labels=idx.map(i=>tr.days[i]);
     const pick=arr=>idx.map(i=>arr[i]);
     const partial=pick(tr.partial);
+    const invRaw=pick(tr.inv).map(v=>v/1e8);
+    const baseRaw=pick(tr.base).map(v=>v/1e8);
+    const invSm=smoothSeries(invRaw,TREND_SMOOTH_WIN);
+    const baseSm=smoothSeries(baseRaw,TREND_SMOOTH_WIN);
     const dashIfPartial=ctx=>partial[ctx.p1DataIndex]?[4,4]:[];
     mkChart('trend',{type:'line',data:{labels,datasets:[
-      {label:'투자원금',data:pick(tr.inv).map(v=>v/1e8),borderColor:TREND_COLOR.inv,borderWidth:TREND_LW,pointRadius:0,stepped:true,yAxisID:'y'},
+      {label:'투자원금',data:invSm,rawData:invRaw,borderColor:TREND_COLOR.inv,borderWidth:TREND_LW,pointRadius:0,tension:0.4,cubicInterpolationMode:'monotone',yAxisID:'y'},
       {label:'평가액',data:pick(tr.ev).map(v=>v==null?null:v/1e8),borderColor:TREND_COLOR.ev,borderWidth:TREND_LW,backgroundColor:TREND_COLOR.evFill,fill:'origin',pointRadius:0,yAxisID:'y',segment:{borderDash:dashIfPartial}},
       {label:'수익률',data:pick(tr.ret),borderColor:TREND_COLOR.ret,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y1',segment:{borderDash:dashIfPartial}},
       {label:'SPY',data:pick(tr.spy),borderColor:TREND_COLOR.spy,borderWidth:TREND_LW,borderDash:[5,4],pointRadius:0,yAxisID:'y1'},
-      {label:'목표수익률',data:pick(tr.base).map(v=>v/1e8),borderColor:TREND_COLOR.target,backgroundColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y'}
+      {label:'목표수익률',data:baseSm,rawData:baseRaw,borderColor:TREND_COLOR.target,backgroundColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,tension:0.4,cubicInterpolationMode:'monotone',yAxisID:'y'}
     ]},options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       scales:{y:{position:'left',ticks:{callback:v=>v.toFixed(2)+'억원'}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10,autoSkip:true}}},
       plugins:{legend:{position:'bottom'},
