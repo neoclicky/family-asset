@@ -354,7 +354,7 @@ const TIP_ORDER=['목표수익률','SPY','수익률','투자원금','평가액']
 const TREND_LW=1.2;
 const TREND_COLOR={inv:'#595959',ev:'#7DBEFF',evFill:'rgba(153,204,255,0.15)',ret:'#FF9966',spy:'#969696',target:'#BB6DFB'};
 /* 스무딩: 중심 이동평균 (창 크기 TREND_SMOOTH_WIN일) */
-const TREND_SMOOTH_WIN=7;
+const TREND_SMOOTH_WIN=4;
 function smoothSeries(arr,win){
   const h=Math.floor(win/2);
   return arr.map((v,i)=>{
