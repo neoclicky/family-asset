@@ -341,13 +341,14 @@ const TYPE_MAP={'매수':'매수','BUY':'매수','매도':'매도','SELL':'매�
 /* 히트맵 색상 설정: 기본 빨강(하락)·초록(상승). 이미지 색상값이 확인되면 여기만 바꾸십시오. */
 const HM_COLORS={up:'#1E8E4E',down:'#C8372D',flat:'#6B716D',noData:'#8E9590',capPct:3};
 
-/* 자산 추이 기준선: 연 복리율 */
+/* 목표수익률 기준선: 연 복리율 */
 const BASE_RATE=0.07;
 
 /* 자산 추이 말풍선: 커서에서 좌우 동일한 거리(px) */
 const TIP_GAP=48;
 const TIP_MOUSE={x:0,y:0};
-const EOK_LABELS=['투자원금','평가액','목표수익률(7%)'];
+/* 말풍선 표시 순서 */
+const TIP_ORDER=['목표수익률','SPY','수익률','투자원금','평가액'];
 
 /* 자산 추이 선 스타일: 선 두께는 모두 동일(수익률 선 기준) */
 const TREND_LW=1.2;
@@ -560,7 +561,7 @@ function flows(owner,start,end){
 /* 자산 추이 시계열
    - inv: 날짜별 투자원금(원가)
    - ev/ret/spy: 조회일까지만 계산, 조회일 이후는 null
-   - base: 목표수익률(7%) 기준선. 날짜별 투자원금 증감(입금·매수 +, 매도 −)을 하루 단위로 복리 누적
+   - base: 목표수익률 기준선. 날짜별 투자원금 증감(입금·매수 +, 매도 −)을 하루 단위로 복리 누적
            B(d) = B(d-1) × (1.07)^(1/365) + 당일 투자원금 증감
    - endExt: 조회 종료일이 오늘 이후이면 그 날까지 기준선을 연장 (조회일 이후 투자원금은 조회일 값 유지) */
 function trend(owner,endExt){
@@ -796,22 +797,53 @@ function resetTrendTip(){
     c.update('none');
   }catch(e){}
 }
+/* 말풍선 내용: 목표수익률 / SPY / 수익률 / 투자원금 / 평가액 순서
+   - 목표수익률: 조회 시점 투자원금 대비 목표수익률(%) 과 목표 금액(억원)
+   - 수익률: 조회 시점 수익률(%) 과 목표수익률 대비 차이(%p) */
 function trendTipRender(ctx){
   const t=ctx.tooltip;
   let el=$('chartTip');
   if(!el){el=document.createElement('div');el.id='chartTip';document.body.appendChild(el);}
   if(t.opacity===0){el.style.display='none';return;}
   const title=(t.title||[])[0]||'';
-  const lines=t.dataPoints.map(dp=>{
-    const v=dp.parsed.y;
-    const lab=dp.dataset.label;
-    const txt=v==null?'-':(EOK_LABELS.includes(lab)?v.toFixed(2)+'억원':v.toFixed(2)+'%');
-    return `<div class="ti"><span class="tsw" style="background:${dp.dataset.borderColor}"></span>${esc(lab)} ${txt}</div>`;
-  }).join('');
-  el.innerHTML=`<div class="tt">${esc(title)}</div>${lines}`;
+  const chart=ctx.chart;
+  const valAt=(lab,i)=>{
+    const d=chart.data.datasets.find(x=>x.label===lab);
+    return d&&d.data?d.data[i]:null;
+  };
+  const map={};
+  t.dataPoints.forEach(dp=>{map[dp.dataset.label]=dp;});
+  const fmtEok=v=>v==null||isNaN(v)?'-':v.toFixed(2)+'억원';
+  const fmtP=v=>v==null||isNaN(v)?'-':(v>0?'+':'')+v.toFixed(2)+'%';
+  const sw=c=>`<span class="tsw" style="background:${c}"></span>`;
+  const rows=[];
+  TIP_ORDER.forEach(lab=>{
+    const dp=map[lab];
+    if(!dp) return;
+    const i=dp.dataIndex;
+    const color=dp.dataset.borderColor;
+    const inv=valAt('투자원금',i);
+    const tgt=valAt('목표수익률',i);
+    const tRet=(inv>0&&tgt!=null)?(tgt/inv-1)*100:null;
+    let txt;
+    if(lab==='목표수익률'){
+      txt=`${fmtP(tRet)} · ${fmtEok(tgt)}`;
+    } else if(lab==='수익률'){
+      const r=valAt('수익률',i);
+      const diff=(r!=null&&tRet!=null)?r-tRet:null;
+      const dTxt=diff==null||isNaN(diff)?'-':(diff>0?'+':'')+diff.toFixed(2)+'%p';
+      txt=`${r==null?'-':fmtP(r)} (목표 대비 ${dTxt})`;
+    } else if(lab==='SPY'){
+      txt=fmtP(dp.parsed.y);
+    } else {
+      txt=fmtEok(dp.parsed.y);
+    }
+    rows.push(`<div class="ti">${sw(color)}${esc(lab)} ${txt}</div>`);
+  });
+  el.innerHTML=`<div class="tt">${esc(title)}</div>${rows.join('')}`;
   el.style.display='block';
   const w=el.offsetWidth,h=el.offsetHeight;
-  const rect=ctx.chart.canvas.getBoundingClientRect();
+  const rect=chart.canvas.getBoundingClientRect();
   const mx=TIP_MOUSE.x,my=TIP_MOUSE.y;
   const cx=(rect.left+rect.right)/2;
   /* 기본: 커서 오른쪽에 TIP_GAP 떨어져 표시, 커서가 차트 우측 절반이면 왼쪽에 같은 TIP_GAP 거리 */
@@ -1179,13 +1211,13 @@ function render(){
       {label:'평가액',data:pick(tr.ev).map(v=>v==null?null:v/1e8),borderColor:TREND_COLOR.ev,borderWidth:TREND_LW,backgroundColor:TREND_COLOR.evFill,fill:'origin',pointRadius:0,yAxisID:'y',segment:{borderDash:dashIfPartial}},
       {label:'수익률',data:pick(tr.ret),borderColor:TREND_COLOR.ret,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y1',segment:{borderDash:dashIfPartial}},
       {label:'SPY',data:pick(tr.spy),borderColor:TREND_COLOR.spy,borderWidth:TREND_LW,borderDash:[5,4],pointRadius:0,yAxisID:'y1'},
-      {label:'목표수익률(7%)',data:pick(tr.base).map(v=>v/1e8),borderColor:TREND_COLOR.target,backgroundColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y'}
+      {label:'목표수익률',data:pick(tr.base).map(v=>v/1e8),borderColor:TREND_COLOR.target,backgroundColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,yAxisID:'y'}
     ]},options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       scales:{y:{position:'left',ticks:{callback:v=>v.toFixed(2)+'억원'}},y1:{position:'right',grid:{drawOnChartArea:false},ticks:{callback:v=>v+'%'}},x:{ticks:{maxTicksLimit:10,autoSkip:true}}},
       plugins:{legend:{position:'bottom'},
         tooltip:{enabled:false,external:trendTipRender}}}});
     const partialCnt=idx.filter(i=>tr.partial[i]).length;
-    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가액을 재계산하며, 수익률 = 평가액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. SPY는 조회 시작일 종가 대비 증감률입니다. 목표수익률(7%)은 날짜별 투자원금 증감(입금·매수는 +, 매도는 −)을 연 7%(일 단위 복리)로 누적한 값이며, 조회일 이후 날짜에는 투자원금을 조회일 값으로 유지한 채 기준선만 계속 상승합니다. 조회일 이후 날짜의 평가액·수익률·SPY는 표시하지 않습니다.`;
+    $('trendNote').textContent=`기준: 투자자 ${owner==='ALL'?'전체':owner}, 기간 ${pr.start}~${pr.end}. 날짜별 종가로 평가액을 재계산하며, 수익률 = 평가액 ÷ 투자원금 − 1입니다. 종가가 없는 종목은 해당 날짜에 투자원금으로 평가하여 평가액과 투자원금의 기준을 맞추며, 이런 날 ${partialCnt}일은 점선으로 표시합니다. SPY는 조회 시작일 종가 대비 증감률입니다. 목표수익률은 날짜별 투자원금 증감(입금·매수는 +, 매도는 −)을 연 7%(일 단위 복리)로 누적한 값이며, 조회일 이후 날짜에는 투자원금을 조회일 값으로 유지한 채 기준선만 계속 상승합니다. 조회일 이후 날짜의 평가액·수익률·SPY는 표시하지 않습니다.`;
   } else {
     killChart('trend');
     $('trendNote').textContent='거래를 입력하면 추이가 표시됩니다.';
