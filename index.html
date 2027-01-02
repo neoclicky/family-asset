@@ -83,7 +83,13 @@ main{max-width:1280px;margin:0 auto;padding:18px}
 .hm-detail .hd-item{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .hm-detail .hd-l{font-size:12px;color:var(--sub)}
 .hm-detail .hd-v{font-size:14px;font-weight:700;margin-top:2px;word-break:keep-all}
+.trend-range{font-size:13px;font-weight:600;margin-bottom:8px;line-height:1.6}
 .trend-h{position:relative;height:380px}
+.trend-legend{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px}
+.lgbtn{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.lgbtn.off{opacity:.4}
+.lgline{display:inline-block;width:18px;border-top:2px solid #999;}
+.lgline.dash{border-top-style:dashed}
 .tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;vertical-align:middle}
@@ -203,11 +209,19 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
       <input type="date" id="cE">
       <button class="btn sm" onclick="applyCustom()">적용</button>
     </div>
+    <div class="custom-range">
+      <span class="muted small">목표수익률(연복리)</span>
+      <input type="number" id="tRate" step="0.5" min="0" max="100" style="width:90px">
+      <span class="muted small">%</span>
+      <button class="btn sm" onclick="applyRate()">적용</button>
+    </div>
   </div>
 
   <div class="card">
     <h2>자산 추이 (최초 매수일부터, 일별)</h2>
+    <div class="trend-range" id="trendRange"></div>
     <div class="trend-h"><canvas id="trend"></canvas></div>
+    <div class="trend-legend" id="trendLegend"></div>
     <div class="note" id="trendNote"></div>
   </div>
 
@@ -312,7 +326,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
 
   <div class="card">
     <h2>5. 백업 · 복원 · 기타</h2>
-    <div class="note">JSON 백업은 거래와 수동 입력값 전체를 담으며 복원에 사용합니다. 시세 파일은 GitHub 저장소에 보관되므로 백업에 포함하지 않습니다. CSV는 거래내역을 엑셀에서 열어볼 때 사용합니다.</div>
+    <div class="note">JSON 백업은 거래와 수동 입력값, 목표수익률 설정 전체를 담으며 복원에 사용합니다. 시세 파일은 GitHub 저장소에 보관되므로 백업에 포함하지 않습니다. CSV는 거래내역을 엑셀에서 열어볼 때 사용합니다.</div>
     <div class="actions">
       <button class="btn or" onclick="downloadJSON()">JSON 전체 백업 다운로드</button>
       <button class="btn ghost" onclick="downloadCSV()">거래내역 CSV 다운로드</button>
@@ -338,8 +352,8 @@ const TYPE_MAP={'매수':'매수','BUY':'매수','매도':'매도','SELL':'매�
 /* 히트맵 색상: 기본 빨강(하락)·초록(상승) */
 const HM_COLORS={up:'#1E8E4E',down:'#C8372D',flat:'#6B716D',noData:'#8E9590',capPct:3};
 
-/* 목표수익률 기준선: 연 복리율 */
-const BASE_RATE=0.07;
+/* 목표수익률 기본값(연복리 %). 화면에서 바꾸면 S.rate에 저장됩니다. */
+const RATE_DEFAULT=10;
 
 /* 말풍선: 커서에서 좌우 동일 거리(px) */
 const TIP_GAP=48;
@@ -349,18 +363,25 @@ const TIP_ORDER=['목표수익률','SPY','수익률','투자원금','평가액']
 /* 자산 추이 선: 두께 전부 동일 */
 const TREND_LW=1.2;
 const TREND_COLOR={inv:'#595959',ev:'#7DBEFF',evFill:'rgba(153,204,255,0.15)',ret:'#FF9966',spy:'#969696',target:'#BB6DFB'};
+const TREND_LEGEND=[
+  {label:'목표수익률',color:TREND_COLOR.target,dash:false},
+  {label:'SPY',color:TREND_COLOR.spy,dash:true},
+  {label:'수익률',color:TREND_COLOR.ret,dash:false},
+  {label:'투자원금',color:TREND_COLOR.inv,dash:false},
+  {label:'평가액',color:TREND_COLOR.ev,dash:false}
+];
 
 /* 모서리 라운딩 설정 (스무딩 아님: 수직에 가깝게 꺾이는 꼭짓점만 둥글게 처리) */
-const ROUND_R=8;          /* 최대 반경(px). 실제 반경은 인접 선분 길이의 절반을 넘지 않음 */
-const ROUND_STEEP=2;      /* |dy| > ROUND_STEEP·|dx| 이면 수직에 가까운 구간으로 판단 */
-const ROUND_MIN_ANGLE=0.35; /* 꺾임 각도가 약 20° 이상일 때만 라운딩 */
+const ROUND_R=8;
+const ROUND_STEEP=2;
+const ROUND_MIN_ANGLE=0.35;
 
 /* ================= 상태 ================= */
-let S={tx:[],manual:{},cloudUrl:'',savedAt:0};
+let S={tx:[],manual:{},cloudUrl:'',savedAt:0,rate:RATE_DEFAULT};
 let P={updated:null,ok:0,added:0,failed:[],symbols:{}};
 let CL={};
 let HM=[];
-const ui={tab:'dash',owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:null,hUser:'ALL',hAcc:'ALL',holdSort:'val',heatSel:null};
+const ui={tab:'dash',owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:null,hUser:'ALL',hAcc:'ALL',holdSort:'val',heatSel:null,trendHide:[]};
 let charts={};
 let comboTimer=null;
 
@@ -388,6 +409,8 @@ function killChart(id){if(charts[id]){charts[id].destroy();charts[id]=null;}}
 const toArr=v=>Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):[]);
 const safeKey=c=>String(c).replace(/[.#$\[\]\/]/g,'_');
 const lastNN=arr=>{for(let i=arr.length-1;i>=0;i--) if(arr[i]!=null) return arr[i];return null;};
+/* 목표수익률(연복리 %) 값 검증 */
+function rateVal(){const r=Number(S.rate);return isFinite(r)&&r>=0&&r<=100?r:RATE_DEFAULT;}
 
 /* ================= 거래 정규화 ================= */
 function normTx(t){
@@ -430,12 +453,14 @@ function load(){
       S.manual=(o.manual&&typeof o.manual==='object')?o.manual:{};
       S.cloudUrl=o.cloudUrl||'';
       S.savedAt=Number(o.savedAt)||0;
+      S.rate=(o.rate!=null&&isFinite(Number(o.rate)))?Number(o.rate):RATE_DEFAULT;
     }
   }catch(e){}
   S.tx=toArr(S.tx).map(normTx).filter(Boolean);
+  S.rate=rateVal();
 }
 function localSave(){
-  try{localStorage.setItem(KEY,JSON.stringify({tx:S.tx,manual:S.manual,cloudUrl:S.cloudUrl,savedAt:S.savedAt}));}catch(e){}
+  try{localStorage.setItem(KEY,JSON.stringify({tx:S.tx,manual:S.manual,cloudUrl:S.cloudUrl,savedAt:S.savedAt,rate:S.rate}));}catch(e){}
 }
 function save(noPush){
   S.savedAt=Date.now();
@@ -454,7 +479,7 @@ async function pushCloud(){
   if(!url) return false;
   setMsg('cloudMsg','클라우드에 저장 중...');
   try{
-    const body=JSON.stringify({tx:S.tx,manual:manualForCloud(),savedAt:S.savedAt,updated:new Date().toISOString()});
+    const body=JSON.stringify({tx:S.tx,manual:manualForCloud(),rate:S.rate,savedAt:S.savedAt,updated:new Date().toISOString()});
     const r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body});
     if(!r.ok) throw new Error('HTTP '+r.status+(r.status===400?' (주소 끝의 /family.json 또는 특수문자 확인)':r.status===401||r.status===403?' (Firebase 규칙 기간 확인)':''));
     setMsg('cloudMsg','Firebase 저장 완료 · '+fmtTime(new Date().toISOString()));
@@ -480,6 +505,9 @@ async function pullCloud(auto){
     if(remoteAt>S.savedAt){
       S.tx=toArr(d.tx).map(normTx).filter(Boolean);
       S.manual=(d.manual&&typeof d.manual==='object')?d.manual:{};
+      if(d.rate!=null&&isFinite(Number(d.rate))) S.rate=rateVal();
+      if(d.rate!=null&&isFinite(Number(d.rate))) S.rate=Number(d.rate);
+      S.rate=rateVal();
       S.savedAt=remoteAt;
       localSave();
       setMsg('cloudMsg','클라우드에서 불러왔습니다 · 거래 '+S.tx.length+'건');
@@ -522,6 +550,11 @@ async function loadPrices(){
     setMsg('pricesMsg','시세 파일(data/prices.json)을 읽지 못했습니다. GitHub Pages 주소로 열었는지 확인하십시오. 수동 입력은 계속 사용할 수 있습니다.');
   }
 }
+async function refreshAll(){
+  await loadPrices();
+  render();renderManual();
+  if(S.cloudUrl) await pullCloud(true);
+}
 /* 종목별 종가표: 자동 시세 + 과거 종가 붙여넣기 + 수동 현재가(기준일) 병합 */
 function buildCloses(){
   CL={};
@@ -553,12 +586,6 @@ function curPrice(code){
   if(p&&p.price>0) return p.price;
   const a=closesOf(code);
   return a.length?a[a.length-1][1]:null;
-}
-function priceSource(code){
-  const m=S.manual[code];const p=P.symbols[code];
-  if(m&&m.price>0&&(!p||!p.date||(m.date||'')>=p.date)) return {src:'수동',date:m.date||'-'};
-  if(p&&p.price>0) return {src:'자동',date:p.date||'-'};
-  return {src:'없음',date:'-'};
 }
 function lastTxFx(d){
   const u=S.tx.filter(t=>t.cur==='USD'&&t.date<=d).sort((a,b)=>a.date<b.date?-1:1);
@@ -629,7 +656,7 @@ function flows(owner,start,end){
    - 평가액(ev): 시세 없는 종목은 원가로 대체하고 partial 표시
    - 수익률(ret): (평가액-원가)/원가
    - SPY: 표시 구간 시작일 대비 증감률
-   - 목표수익률(base): 날짜별 투자원금 증감을 연 7% 복리로 누적 B(d)=B(d-1)·(1.07)^(1/365)+증감
+   - 목표수익률(base): 날짜별 투자원금 증감을 연복리(S.rate %)로 누적 B(d)=B(d-1)·(1+r)^(1/365)+증감
    - 조회 종료일이 오늘 이후이면 기준선만 미래까지 연장, 투자원금은 조회일 값 유지 */
 function trend(owner,from,endExt){
   if(!S.tx.length) return null;
@@ -640,7 +667,7 @@ function trend(owner,from,endExt){
   for(let d=first;d<=end;d=addDays(d,1)) all.push(d);
   const shown=all.filter(d=>d>=from);
   const spyBase=priceAt('SPY',shown.length?shown[0]:first);
-  const rate=Math.pow(1+BASE_RATE,1/365);
+  const rate=Math.pow(1+rateVal()/100,1/365);
   const out={days:[],inv:[],ev:[],ret:[],partial:[],spy:[],base:[]};
   let B=0,prevInv=0,lastInv=0;
   all.forEach(d=>{
@@ -692,6 +719,18 @@ function mddOf(tr){
   });
   return mdd*100;
 }
+/* 조회 기간 수익률 최고점·최저점 (조회일까지의 값만 사용) */
+function retExtremes(tr){
+  if(!tr) return null;
+  let mx=null,mn=null;
+  tr.days.forEach((d,i)=>{
+    const r=tr.ret[i];
+    if(r==null||isNaN(r)) return;
+    if(!mx||r>mx.v) mx={v:r,d};
+    if(!mn||r<mn.v) mn={v:r,d};
+  });
+  return mx?{mx,mn}:null;
+}
 function cagr(retPct,start,end){
   const days=dayDiff(start,end);
   if(retPct==null||days<30) return null;
@@ -701,8 +740,7 @@ function periodRange(){
   const end=todayISO();
   const first=S.tx.length?S.tx.map(t=>t.date).sort()[0]:end;
   let start=first,e=end;
-  if(ui.period==='W') start=addDays(end,-7);
-  else if(ui.period==='M') start=shiftMonth(end,-1);
+  if(ui.period==='M') start=shiftMonth(end,-1);
   else if(ui.period==='Y') start=shiftMonth(end,-12);
   else if(ui.period==='C'){start=ui.pStart||first;e=ui.pEnd||end;}
   if(start<first) start=first;
@@ -1035,12 +1073,13 @@ function trackPointer(){
 }
 function trendConfig(tr){
   const eokArr=arr=>arr.map(v=>v==null||isNaN(v)?null:v/1e8);
+  const hid=lab=>ui.trendHide.includes(lab);
   const ds=[
-    {label:'평가액',data:eokArr(tr.ev),yAxisID:'y',borderColor:TREND_COLOR.ev,borderWidth:TREND_LW,fillRgba:TREND_COLOR.evFill,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true},
-    {label:'투자원금',data:eokArr(tr.inv),yAxisID:'y',borderColor:TREND_COLOR.inv,borderWidth:TREND_LW,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true},
-    {label:'SPY',data:tr.spy,yAxisID:'y2',borderColor:TREND_COLOR.spy,borderWidth:TREND_LW,borderDash:[5,4],pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true},
-    {label:'수익률',data:tr.ret,yAxisID:'y2',borderColor:TREND_COLOR.ret,borderWidth:TREND_LW,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true},
-    {label:'목표수익률',data:eokArr(tr.base),yAxisID:'y',borderColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true}
+    {label:'평가액',data:eokArr(tr.ev),yAxisID:'y',borderColor:TREND_COLOR.ev,borderWidth:TREND_LW,fillRgba:TREND_COLOR.evFill,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true,hidden:hid('평가액')},
+    {label:'투자원금',data:eokArr(tr.inv),yAxisID:'y',borderColor:TREND_COLOR.inv,borderWidth:TREND_LW,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true,hidden:hid('투자원금')},
+    {label:'SPY',data:tr.spy,yAxisID:'y2',borderColor:TREND_COLOR.spy,borderWidth:TREND_LW,borderDash:[5,4],pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true,hidden:hid('SPY')},
+    {label:'수익률',data:tr.ret,yAxisID:'y2',borderColor:TREND_COLOR.ret,borderWidth:TREND_LW,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true,hidden:hid('수익률')},
+    {label:'목표수익률',data:eokArr(tr.base),yAxisID:'y',borderColor:TREND_COLOR.target,borderWidth:TREND_LW,pointRadius:0,pointHitRadius:10,showLine:false,roundPaint:true,hidden:hid('목표수익률')}
   ];
   return {
     type:'line',
@@ -1059,6 +1098,37 @@ function trendConfig(tr){
       }
     }
   };
+}
+/* 범례: 클릭하면 해당 선을 숨기거나 다시 표시 */
+function renderTrendLegend(){
+  $('trendLegend').innerHTML=TREND_LEGEND.map(it=>{
+    const off=ui.trendHide.includes(it.label);
+    return `<button class="lgbtn${off?' off':''}" onclick="toggleTrend('${esc(it.label)}')"><span class="lgline${it.dash?' dash':''}" style="border-top-color:${it.color}"></span>${esc(it.label)}</button>`;
+  }).join('');
+}
+function toggleTrend(label){
+  const i=ui.trendHide.indexOf(label);
+  if(i>=0) ui.trendHide.splice(i,1); else ui.trendHide.push(label);
+  const c=charts.trend;
+  if(c){
+    const idx=c.data.datasets.findIndex(d=>d.label===label);
+    if(idx>=0) c.setDatasetVisibility(idx,!ui.trendHide.includes(label));
+    c.update('none');
+  }
+  renderTrendLegend();
+}
+/* 조회 기간 수익률 최고점·최저점 표시 */
+function renderTrendRange(tr){
+  const ex=retExtremes(tr);
+  if(!ex){$('trendRange').innerHTML='<span class="muted">조회 기간 수익률 데이터가 없습니다</span>';return;}
+  $('trendRange').innerHTML=`조회 기간 수익률 최고 <span class="pos">${pct(ex.mx.v)}</span> <span class="muted small">(${ex.mx.d})</span> · 최저 <span class="neg">${pct(ex.mn.v)}</span> <span class="muted small">(${ex.mn.d})</span>`;
+}
+function renderTrend(tr){
+  if(!tr||!tr.days.length){killChart('trend');$('trendRange').innerHTML='';renderTrendLegend();return;}
+  mkChart('trend',trendConfig(tr));
+  renderTrendRange(tr);
+  renderTrendLegend();
+  $('trendNote').textContent=`${tr.days[0]} ~ ${tr.days[tr.days.length-1]} · 투자원금·평가액은 억원(왼쪽), 수익률·SPY는 %(오른쪽)입니다. 목표수익률은 투자원금 증감을 연 ${rateVal()}% 복리로 누적한 기준선이며, 위 입력칸에서 바꿀 수 있습니다. 시세가 없는 종목은 원가로 대체하며, 말풍선 수치는 원본 값입니다. 범례를 누르면 해당 선을 숨기거나 표시할 수 있습니다.`;
 }
 
 /* ================= 거래 검증 · 입력 ================= */
@@ -1262,9 +1332,18 @@ function doClosePaste(){
   setMsg('closeMsg',`${cnt}건 적용`+(bad?` · 해석 실패 ${bad}줄`:''));
 }
 
+/* 목표수익률 직접 입력 */
+function applyRate(){
+  const v=Number($('tRate').value);
+  if(!isFinite(v)||v<0||v>100){alert('0부터 100 사이의 숫자를 입력하십시오.');return;}
+  S.rate=v;
+  save();
+  render();
+}
+
 /* ================= 백업 · 복원 ================= */
 function downloadJSON(){
-  const data={version:5,exportedAt:new Date().toISOString(),savedAt:S.savedAt,tx:S.tx,manual:S.manual};
+  const data={version:5,exportedAt:new Date().toISOString(),savedAt:S.savedAt,rate:S.rate,tx:S.tx,manual:S.manual};
   download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'가족자산_백업_'+todayISO()+'.json');
 }
 function downloadCSV(){
@@ -1284,6 +1363,8 @@ function restoreJSON(file){
       if(!confirm(`백업의 거래 ${tx.length}건으로 현재 데이터를 교체할까요?`)) return;
       S.tx=tx;
       S.manual=(o.manual&&typeof o.manual==='object')?o.manual:{};
+      if(o.rate!=null&&isFinite(Number(o.rate))) S.rate=Number(o.rate);
+      S.rate=rateVal();
       save();render();renderManual();
       alert('복원했습니다. 거래 '+tx.length+'건');
     }catch(e){
@@ -1389,7 +1470,7 @@ function holdRowHtml(x){
     `<td class="al"><div class="hl1">${esc(x.name||x.code)}</div><div class="hl2">${fmtN(x.qty,'')}주 · ${esc(x.code)}</div></td>`+
     `<td><div class="hl1 ${negCls(x.ret)}">${pct(x.ret)}</div><div class="hl2 ${negCls(x.pl)}">${x.pl==null?'-':won(x.pl)}</div></td>`+
     `<td><div class="hl1">${won(x.cost)}</div><div class="hl2">${x.value==null?'-':won(x.value)}</div></td>`+
-    `<td><div class="hl1">${won(x.avg*1)}</div><div class="hl2">${curTxt}</div></td>`+
+    `<td><div class="hl1">${won(x.avg)}</div><div class="hl2">${curTxt}</div></td>`+
     `</tr>`;
 }
 function renderHold(owner){
@@ -1452,13 +1533,6 @@ function renderAlloc(owner,snap){
   $('donutNote').textContent=`기준: 조회일(${todayISO()}) 보유 종목 · 파이와 상위 5종목은 투자자·계좌 선택에 따라 변경됩니다. 하단 막대는 선택한 투자자(${owner==='ALL'?'전체':owner})의 계좌별 평가금액 비중입니다. 조회 기간 설정은 보유 구성에 영향을 주지 않습니다.`;
 }
 
-/* ================= 자산 추이 렌더링 ================= */
-function renderTrend(tr){
-  if(!tr||!tr.days.length){killChart('trend');return;}
-  mkChart('trend',trendConfig(tr));
-  $('trendNote').textContent=`${tr.days[0]} ~ ${tr.days[tr.days.length-1]} · 투자원금·평가액은 억원(왼쪽), 수익률·SPY는 %(오른쪽)입니다. 목표수익률은 투자원금 증감을 연 ${(BASE_RATE*100).toFixed(0)}% 복리로 누적한 기준선입니다. 시세가 없는 종목은 원가로 대체하며, 말풍선 수치는 원본 값입니다. 선의 모서리 라운딩은 표시만 다듬은 것이며 값은 바꾸지 않습니다.`;
-}
-
 /* ================= 계산 검증 ================= */
 function renderVerify(missing){
   const errs=replay(todayISO(),'ALL').errs;
@@ -1485,12 +1559,13 @@ function render(){
 
   $('hdrInfo').textContent=S.tx.length?`거래 ${S.tx.length}건 · 조회일 ${today}`:'거래 없음 · 입력 탭에서 등록하세요';
   $('ownerChips').innerHTML=['ALL',...USERS].map(u=>`<button class="chip ${ui.owner===u?'on':''}" onclick="setOwner('${u}')">${u==='ALL'?'전체':u}</button>`).join('');
-  $('periodChips').innerHTML=[['ALL','전체'],['W','주간'],['M','월간'],['Y','연간'],['C','직접입력']]
+  $('periodChips').innerHTML=[['ALL','전체'],['M','월간'],['Y','연간'],['C','직접입력']]
     .map(([k,l])=>`<button class="chip ${ui.period===k?'on':''}" onclick="setPeriod('${k}')">${l}</button>`).join('');
   if(ui.period==='C'){
     if(!$('cS').value) $('cS').value=pr.start;
     if(!$('cE').value) $('cE').value=pr.end;
   }
+  if(document.activeElement!==$('tRate')) $('tRate').value=rateVal();
   $('ownerBoxes').innerHTML=USERS.map(u=>ownerBox(u,snapshot(u,today,null))).join('');
   $('accBoxes').innerHTML=ACCTS.map(a=>accBox(a,snapshot(owner,today,a))).join('');
 
@@ -1537,6 +1612,7 @@ function init(){
   resetForm();
   $('cloudUrl').value=S.cloudUrl||'';
   $('cE').value=todayISO();
+  $('tRate').value=rateVal();
   trackPointer();
   installTipGuard();
   render();
