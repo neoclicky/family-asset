@@ -124,6 +124,8 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
 .citem b{min-width:76px;color:var(--ink);font-weight:700}
 .citem span{color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pt-table th,.pt-table td{padding:7px 5px;font-size:12px}
+.pt-table th{white-space:normal;text-align:right}
+.pt-table th.al{text-align:left!important}
 @media(max-width:900px){
   .grid2{grid-template-columns:1fr}
   .boxes{grid-template-columns:1fr 1fr}
@@ -352,6 +354,7 @@ const OLD_KEYS=['family-portfolio-v4','family-portfolio-v3'];
 const DEFAULT_CLOUD_URL='https://family-asset-4ad86-default-rtdb.asia-southeast1.firebasedatabase.app';
 const USERS=['BC','MS','EB','SA'];
 const ACCTS=['직투','ISA','연금O','연금X','IRP','DC'];
+const PT_ACCT_ORDER=['DC','직투','ISA','연금O','연금X','IRP'];
 const TYPES=['매수','매도','배당금','현금입금','현금출금'];
 const PAL=['#2F3B35','#8FA89A','#D8B98C','#A9B8C9','#C9C2B5','#6E8377','#E2D3BC','#7C8793','#BFD0C4','#B07D5B','#D6D9D4','#4F5B66'];
 const TYPE_MAP={'매수':'매수','BUY':'매수','매도':'매도','SELL':'매도','배당금':'배당금','배당':'배당금','DIV':'배당금','현금입금':'현금입금','입금':'현금입금','DEP':'현금입금','현금출금':'현금출금','출금':'현금출금','WD':'현금출금'};
@@ -1036,6 +1039,18 @@ const trendExtPlugin={
   }
 };
 
+/* ================= 자산 추이: Y축 범위 여백 =================
+   데이터 최소·최대에 일정 비율의 여백을 더해, 최저점 표시와 X축 날짜가 겹치지 않도록 합니다.
+   억원 축은 0 미만으로 내려가지 않도록 하단 여백을 0에서 멈춥니다. */
+function padScale(scale,ratio,clampZero){
+  const lo=scale.min, hi=scale.max;
+  if(!isFinite(lo)||!isFinite(hi)) return;
+  const r=(hi-lo)||Math.abs(hi)||1;
+  scale.max=hi+r*ratio;
+  const nl=lo-r*ratio;
+  scale.min=(clampZero&&lo>=0)?Math.max(0,nl):nl;
+}
+
 /* ================= 자산 추이: 말풍선 (외부 렌더링, 원본 값 표시) ================= */
 function hideChartTip(){
   const el=$('chartTip');
@@ -1164,8 +1179,8 @@ function trendConfig(tr,ext){
       plugins:{legend:{display:false},tooltip:{enabled:false,external:trendTipRender},trendExt:ext||{mx:null,mn:null}},
       scales:{
         x:{grid:{color:'#EFEFEB'},ticks:{autoSkip:true,maxTicksLimit:8,maxRotation:0,color:'#7B7E79',callback:function(v){return String(this.getLabelForValue(v)).slice(2).replace(/-/g,'.');}}},
-        y:{position:'left',grid:{color:'#EFEFEB'},ticks:{color:'#7B7E79',callback:v=>Number(v).toFixed(2)+'억원'}},
-        y2:{position:'right',grid:{drawOnChartArea:false},ticks:{color:'#7B7E79',callback:v=>Number(v).toFixed(1)+'%'}}
+        y:{position:'left',grid:{color:'#EFEFEB'},ticks:{color:'#7B7E79',callback:v=>Number(v).toFixed(2)+'억원'},afterDataLimits:s=>padScale(s,0.1,true)},
+        y2:{position:'right',grid:{drawOnChartArea:false},ticks:{color:'#7B7E79',callback:v=>Number(v).toFixed(1)+'%'},afterDataLimits:s=>padScale(s,0.12,false)}
       }
     }
   };
@@ -1212,7 +1227,8 @@ function renderTrend(tr){
   $('trendNote').textContent=`${tr.days[0]} ~ ${tr.days[tr.days.length-1]} · 투자원금·평가액은 억원(왼쪽), 수익률·SPY는 %(오른쪽)입니다. 최고점·최저점의 수익금액은 평가액에서 투자원금을 뺀 값입니다. 목표수익률은 투자원금 증감을 연 ${rateVal()}% 복리로 누적한 기준선이며, 위 입력칸에서 바꿀 수 있습니다. 시세가 없는 종목은 원가로 대체하며, 말풍선 수치는 원본 값입니다. 범례를 누르면 해당 선을 숨기거나 표시할 수 있습니다.`;
 }
 
-/* ================= 자산 추이 하단 요약 표 (월간 · 연간) ================= */
+/* ================= 자산 추이 하단 요약 표 (월간 · 연간) =================
+   각 칸은 2줄: 1행 = 금액(투자원금 / 평가액, 목표수익률은 목표금액), 2행 = 수익률(목표수익률은 투자원금 대비) */
 function setTblMode(m){
   ui.tblMode=m;
   renderPeriodTable();
@@ -1251,25 +1267,25 @@ function periodRowsFor(mode){
 function renderPeriodTable(){
   $('ptModeChips').innerHTML=[['M','월간 (매월 1일~말일)'],['Y','연간 (1월~12월)']]
     .map(([k,l])=>`<button class="chip${ui.tblMode===k?' on':''}" onclick="setTblMode('${k}')">${l}</button>`).join('');
-  const head1=`<tr>
-    <th class="al" rowspan="2">기간</th>
-    <th rowspan="2">목표수익률</th>
-    <th rowspan="2">수익률</th>
-    <th colspan="6">계좌별 수익률</th>
-    <th rowspan="2">투자원금</th>
-    <th rowspan="2">평가액</th>
+  const head=`<tr>
+    <th class="al"><div class="hl1">기간</div></th>
+    <th><div class="hl1">목표수익률</div><div class="hl2">금액 / 수익률</div></th>
+    <th><div class="hl1">투자수익률</div><div class="hl2">투자원금 / 평가액 · 수익률</div></th>
+    ${PT_ACCT_ORDER.map(a=>`<th><div class="hl1">${esc(a)}</div><div class="hl2">투자원금 / 평가액 · 수익률</div></th>`).join('')}
   </tr>`;
-  const head2=`<tr>${ACCTS.map(a=>`<th>${esc(a)}</th>`).join('')}</tr>`;
   const first=S.tx.length?S.tx.map(t=>t.date).sort()[0]:null;
   const rows=periodRowsFor(ui.tblMode);
   if(!first||!rows.length){
-    $('ptTbl').innerHTML=head1+head2+'<tr><td colspan="11" class="al muted">표시할 데이터가 없습니다</td></tr>';
+    $('ptTbl').innerHTML=head+'<tr><td colspan="9" class="al muted">표시할 데이터가 없습니다</td></tr>';
     $('ptNote').textContent='';
     return;
   }
   const tr=trend(ui.owner,first,null);
   const idx={};
   tr.days.forEach((d,i)=>{idx[d]=i;});
+  const accCell=e=>e.any
+    ?`<div class="hl1">${eokS(e.inv)} / ${eokS(e.ev)}</div><div class="hl2 ${negCls(e.ret)}">${pct(e.ret)}</div>`
+    :'';
   const body=[];
   rows.forEach(r=>{
     const tot=evalAt(ui.owner,r.end,null);
@@ -1277,19 +1293,17 @@ function renderPeriodTable(){
     const bi=idx[r.end];
     const base=bi==null?null:tr.base[bi];
     const tPct=(tot.inv>0&&base!=null)?(base/tot.inv-1)*100:null;
-    const accs=ACCTS.map(a=>evalAt(ui.owner,r.end,a));
+    const accs=PT_ACCT_ORDER.map(a=>evalAt(ui.owner,r.end,a));
     body.push(`<tr>
       <td class="al"><div class="hl1">${esc(r.label)}</div><div class="hl2">~${esc(r.end.slice(5))}</div></td>
-      <td>${base==null?'':eokS(base)}${tPct==null?'':`<div class="hl2 ${negCls(tPct)}">${pct(tPct)}</div>`}</td>
-      <td class="${negCls(tot.ret)}">${tot.ret==null?'':pct(tot.ret)}</td>
-      ${accs.map(a=>`<td class="${negCls(a.ret)}">${a.any&&a.ret!=null?pct(a.ret):''}</td>`).join('')}
-      <td>${eokS(tot.inv)}</td>
-      <td>${eokS(tot.ev)}</td>
+      <td>${base==null?'':`<div class="hl1">${eokS(base)}</div><div class="hl2 ${negCls(tPct)}">${pct(tPct)}</div>`}</td>
+      <td>${accCell(tot)}</td>
+      ${accs.map(a=>`<td>${accCell(a)}</td>`).join('')}
     </tr>`);
   });
-  $('ptTbl').innerHTML=head1+head2+(body.join('')||'<tr><td colspan="11" class="al muted">표시할 데이터가 없습니다</td></tr>');
+  $('ptTbl').innerHTML=head+(body.join('')||'<tr><td colspan="9" class="al muted">표시할 데이터가 없습니다</td></tr>');
   const who=ui.owner==='ALL'?'전체 투자자':ui.owner;
-  $('ptNote').textContent=`${who} 기준 · ${ui.tblMode==='M'?'월간: 매월 말일(조회일 이후는 조회일)':'연간: 연말(조회일 이후는 조회일)'} 기준 값입니다. 목표수익률 옆의 % 는 투자원금 대비 목표 금액의 비율입니다. 최대 ${ui.tblMode==='M'?PT_MAX_MONTH+'개월':PT_MAX_YEAR+'년'}까지 표시하며, 데이터가 없는 행과 계좌 칸은 비워 둡니다.`;
+  $('ptNote').textContent=`${who} 기준 · ${ui.tblMode==='M'?'월간: 매월 말일(조회일 이후는 조회일)':'연간: 연말(조회일 이후는 조회일)'} 기준 값입니다. 목표수익률 칸의 2행 % 는 투자원금 대비 목표 금액의 비율입니다. 최대 ${ui.tblMode==='M'?PT_MAX_MONTH+'개월':PT_MAX_YEAR+'년'}까지 표시하며, 데이터가 없는 행과 계좌 칸은 비워 둡니다.`;
 }
 
 /* ================= 상단 요약 · 선택 ================= */
