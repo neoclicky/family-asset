@@ -1431,26 +1431,25 @@ function renderHold(){
     const curK=r.price!=null?(r.cur==='USD'?r.price*fx:r.price):null;
     return Object.assign({},r,{inv:r.cost,val:r.value,avgK,curK});
   });
-  const ownerT={};
-  rows.forEach(r=>{
-    const o=ownerT[r.user]=ownerT[r.user]||{inv:0,invP:0,val:0};
-    o.inv+=r.inv;
-    if(r.val!=null){o.val+=r.val;o.invP+=r.inv;}
-  });
-  const ownerRet=o=>o.invP>0?(o.val-o.invP)/o.invP*100:null;
-  const rowKey=r=>ui.holdSort==='ret'||ui.holdSort==='ownerRet'?nz(r.ret):nz(r.val);
+  const newT=()=>({inv:0,invP:0,val:0});
+  const addT=(t,r)=>{t.inv+=r.inv;if(r.val!=null){t.val+=r.val;t.invP+=r.inv;}};
+  const retOf=t=>t.invP>0?(t.val-t.invP)/t.invP*100:null;
+  const mode=ui.holdSort;
+  const byRet=(mode==='ret'||mode==='ownerRet');
+  const rowKey=r=>byRet?nz(r.ret):nz(r.val);
   const cmp=(a,b)=>{const x=rowKey(a),y=rowKey(b);return y>x?1:(y<x?-1:0);};
-  let groups;
-  if(ui.holdSort==='ownerVal'||ui.holdSort==='ownerRet'){
-    const keys=Object.keys(ownerT).sort((a,b)=>{
-      const x=ui.holdSort==='ownerRet'?nz(ownerRet(ownerT[a])):nz(ownerT[a].val);
-      const y=ui.holdSort==='ownerRet'?nz(ownerRet(ownerT[b])):nz(ownerT[b].val);
-      return y>x?1:(y<x?-1:0);
-    });
-    groups=keys.map(k=>({owner:k,t:ownerT[k],rows:rows.filter(r=>r.user===k).sort(cmp)}));
-  } else {
-    groups=[{owner:null,rows:rows.slice().sort(cmp)}];
-  }
+  const groupKey=g=>byRet?nz(retOf(g.t)):nz(g.t.val);
+  const sortGroups=arr=>arr.sort((a,b)=>{const x=groupKey(a),y=groupKey(b);return y>x?1:(y<x?-1:0);});
+  const isOwnerMode=(mode==='ownerVal'||mode==='ownerRet');
+  const map={};
+  rows.forEach(r=>{
+    const k=isOwnerMode?r.user:(r.user+'|'+r.acct);
+    if(!map[k]) map[k]={owner:r.user,acct:isOwnerMode?null:r.acct,t:newT(),rows:[]};
+    addT(map[k].t,r);
+    map[k].rows.push(r);
+  });
+  const groups=sortGroups(Object.values(map));
+  groups.forEach(g=>g.rows.sort(cmp));
   const head=`<tr>
     <th class="al"><div class="hl1">투자자</div><div class="hl2">계좌</div></th>
     <th class="al"><div class="hl1">종목명</div><div class="hl2">보유수량</div></th>
@@ -1465,10 +1464,12 @@ function renderHold(){
     <td><div class="hl1">${won(r.inv)}</div><div class="hl2">${r.val==null?'시세없음':won(r.val)}</div></td>
     <td><div class="hl1">${won(r.avgK)}</div><div class="hl2">${r.curK==null?'-':won(r.curK)}</div></td>
   </tr>`;
-  const body=groups.map(g=>{
-    const head2=g.owner?`<tr class="grp"><td colspan="5">${esc(g.owner)} · 투자금액 ${won(g.t.inv)} · 평가금액 ${won(g.t.val)} · 수익률 ${pct(ownerRet(g.t))}</td></tr>`:'';
-    return head2+g.rows.map(rowHtml).join('');
-  }).join('');
+  const groupRow=g=>{
+    const ret=retOf(g.t);
+    const title=g.acct!=null?`${esc(g.owner)} · ${esc(g.acct)}`:esc(g.owner);
+    return `<tr class="grp"><td colspan="5">${title} · 투자금액 ${won(g.t.inv)} · 평가금액 ${won(g.t.val)} · 수익률 <span class="${negCls(ret)}">${pct(ret)}</span></td></tr>`;
+  };
+  const body=groups.map(g=>groupRow(g)+g.rows.map(rowHtml).join('')).join('');
   $('holdTbl').innerHTML=head+(body||'<tr><td colspan="5" class="al muted">표시할 종목이 없습니다</td></tr>');
   $('holdTitle').textContent='사용자별 종목 수익현황 · '+(ui.owner==='ALL'?'전체 투자자':ui.owner)+(ui.acc?' · '+ui.acc:'');
   const sorts=[['val','투자자별/계좌별 · 평가금액순'],['ret','투자자별/계좌별 · 수익률순'],['ownerVal','투자자별 · 평가금액순'],['ownerRet','투자자별 · 수익률순']];
