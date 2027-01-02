@@ -1814,6 +1814,7 @@ function render(){
   renderVerify();
   renderHdr();
   if(ui.tab==='hist') renderHist();
+  renderKpiSection();
 }
 
 /* 시작 */
@@ -1846,6 +1847,53 @@ async function init(){
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.cloudUrl) pullCloud(true);});
 }
 document.addEventListener('DOMContentLoaded',init);
+/* ===== 핵심 지표와 자산배분 (이전 형태로 복원) ===== */
+function renderKpiSection(){
+  const owner=ui.owner;
+  const acc=ui.acc||null;
+  const rg=periodRange();
+  const today=todayISO();
+  const who=owner==='ALL'?'전체 투자자':owner;
+  const accTxt=acc?acc:'전체 계좌';
+  const s=snapshot(owner,today,acc);
+  const txs=S.tx.filter(t=>owner==='ALL'||t.user===owner);
+  const first=txs.length?txs.map(t=>t.date).sort()[0]:today;
+  const fl=flows(owner,rg.start,rg.end);
+  const cum=replay(today,owner);
+  const tr=trend(owner,rg.start,null);
+  const mdd=mddOf(tr);
+  const cumRet=(tr&&tr.ret.length)?lastNN(tr.ret):s.ret;
+  const annual=cagr(s.ret,first,today);
+
+  $('heroBox').innerHTML=
+    `<div class="hero">`+
+      `<div class="lbl">총 평가금액</div>`+
+      `<div class="big">${won(s.ev)}</div>`+
+      `<div class="lbl" style="margin-top:4px">${esc(who)} · 평가손익 <span class="${negCls(s.pl)}">${won(s.pl)}</span> · 수익률 <span class="${negCls(s.ret)}">${pct(s.ret)}</span></div>`+
+    `</div>`;
+
+  const items=[
+    ['총 투자금액',won(s.inv),''],
+    ['조회일 평가금액',won(s.ev),''],
+    ['평가손익',won(s.pl),negCls(s.pl)],
+    ['수익률',pct(s.ret),negCls(s.ret)],
+    ['기간 실현손익',won(fl.realized),negCls(fl.realized)],
+    ['기간 배당금',won(fl.divs),''],
+    ['기간 순입금',(fl.net>0?'+':'')+won(fl.net),negCls(fl.net)],
+    ['누적 실현손익',won(cum.realized),negCls(cum.realized)],
+    ['누적 배당금',won(cum.divs),''],
+    ['연평균 수익률',pct(annual),negCls(annual)],
+    ['누적 수익률(추이 기준)',pct(cumRet),negCls(cumRet)],
+    ['최대낙폭 (MDD)',mdd==null?'-':pct(mdd),negCls(mdd)]
+  ];
+  $('kpiBox').innerHTML=items.map(([l,v,c])=>
+    `<div class="kpi"><div class="l">${esc(l)}</div><div class="v ${c}">${v}</div></div>`
+  ).join('');
+
+  $('kpiNote').textContent=
+    `기간: ${rg.start} ~ ${rg.end} · 기간 실현손익·배당금·순입금은 투자자 기준이며 계좌 선택은 반영되지 않습니다. `+
+    `연평균 수익률은 최초 매수일부터 조회일까지의 수익률을 연율로 환산한 값이며, 최대낙폭은 자산 추이 그래프와 같은 기준으로 계산합니다.`;
+}
 </script>
 </body>
 </html>
