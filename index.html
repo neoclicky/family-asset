@@ -124,8 +124,8 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
 .citem b{min-width:76px;color:var(--ink);font-weight:700}
 .citem span{color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pt-table th,.pt-table td{padding:7px 5px;font-size:12px}
-.pt-table th{white-space:normal;text-align:right}
-.pt-table th.al{text-align:left!important}
+.pt-table th{white-space:normal;text-align:center}
+.pt-table th.al{text-align:center!important}
 @media(max-width:900px){
   .grid2{grid-template-columns:1fr}
   .boxes{grid-template-columns:1fr 1fr}
@@ -688,7 +688,7 @@ function trend(owner,from,endExt){
   if(!S.tx.length) return null;
   const today=todayISO();
   const first=S.tx.map(t=>t.date).sort()[0];
-  const end=(endExt&&endExt>today)?endExt:today;
+  const end=endExt?endExt:today;
   const all=[];
   for(let d=first;d<=end;d=addDays(d,1)) all.push(d);
   const shown=all.filter(d=>d>=from);
@@ -1270,8 +1270,8 @@ function renderPeriodTable(){
   const head=`<tr>
     <th class="al"><div class="hl1">기간</div></th>
     <th><div class="hl1">목표수익률</div><div class="hl2">금액 / 수익률</div></th>
-    <th><div class="hl1">투자수익률</div><div class="hl2">투자원금 / 평가액 · 수익률</div></th>
-    ${PT_ACCT_ORDER.map(a=>`<th><div class="hl1">${esc(a)}</div><div class="hl2">투자원금 / 평가액 · 수익률</div></th>`).join('')}
+    <th><div class="hl1">투자수익률</div><div class="hl2">투자원금 / 평가액</div></th>
+    ${PT_ACCT_ORDER.map(a=>`<th><div class="hl1">${esc(a)}</div><div class="hl2">투자원금 / 평가액</div></th>`).join('')}
   </tr>`;
   const first=S.tx.length?S.tx.map(t=>t.date).sort()[0]:null;
   const rows=periodRowsFor(ui.tblMode);
@@ -1471,7 +1471,7 @@ function renderHold(){
   }).join('');
   $('holdTbl').innerHTML=head+(body||'<tr><td colspan="5" class="al muted">표시할 종목이 없습니다</td></tr>');
   $('holdTitle').textContent='사용자별 종목 수익현황 · '+(ui.owner==='ALL'?'전체 투자자':ui.owner)+(ui.acc?' · '+ui.acc:'');
-  const sorts=[['val','평가금액순'],['ret','수익률순'],['ownerVal','투자자별 · 평가금액순'],['ownerRet','투자자별 · 수익률순']];
+  const sorts=[['val','투자자별/계좌별 · 평가금액순'],['ret','투자자별/계좌별 · 수익률순'],['ownerVal','투자자별 · 평가금액순'],['ownerRet','투자자별 · 수익률순']];
   $('holdSortChips').innerHTML=sorts.map(([k,l])=>`<button class="chip${ui.holdSort===k?' on':''}" onclick="setHoldSort('${k}')">${l}</button>`).join('');
 }
 function setHoldSort(k){ui.holdSort=k;renderHold();}
@@ -1802,7 +1802,7 @@ function render(){
   renderOwnerBoxes();
   renderPeriodChips();
   const rg=periodRange();
-  const tr=trend(ui.owner,rg.start,null);
+  const tr=trend(ui.owner,rg.start,rg.end);
   renderHero(rg,tr);
   renderAlloc();
   renderHeat(ui.owner,ui.acc);
