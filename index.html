@@ -123,6 +123,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
 .citem:hover{background:var(--soft)}
 .citem b{min-width:76px;color:var(--ink);font-weight:700}
 .citem span{color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-table th,.pt-table td{padding:7px 5px;font-size:12px}
 @media(max-width:900px){
   .grid2{grid-template-columns:1fr}
   .boxes{grid-template-columns:1fr 1fr}
@@ -223,6 +224,10 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
     <div class="trend-h"><canvas id="trend"></canvas></div>
     <div class="trend-legend" id="trendLegend"></div>
     <div class="note" id="trendNote"></div>
+
+    <div class="chips" id="ptModeChips" style="margin-top:16px"></div>
+    <div class="tbl-wrap" style="margin-top:10px"><table id="ptTbl" class="pt-table"></table></div>
+    <div class="note" id="ptNote"></div>
   </div>
 
   <div class="card">
@@ -343,7 +348,7 @@ textarea{min-height:110px;font-family:Consolas,monospace;font-size:12px}
 /* ================= 설정 ================= */
 const KEY='family-portfolio-v5';
 const OLD_KEYS=['family-portfolio-v4','family-portfolio-v3'];
-/* 기기 간 동기화 주소 (Firebase). 아래 따옴표 안을 "4. 기기 간 동기화"에 입력한 주소(/family.json 제외)로 바꾸십시오. */
+/* 기기 간 동기화 주소 (Firebase). 따옴표 안을 "4. 기기 간 동기화"에 입력한 주소(/family.json 제외)로 바꾸십시오. */
 const DEFAULT_CLOUD_URL='https://family-asset-4ad86-default-rtdb.asia-southeast1.firebasedatabase.app';
 const USERS=['BC','MS','EB','SA'];
 const ACCTS=['직투','ISA','연금O','연금X','IRP','DC'];
@@ -357,7 +362,7 @@ const TIP_GAP=48;
 const TIP_MOUSE={x:0,y:0};
 const TIP_ORDER=['목표수익률','SPY','수익률','투자원금','평가액'];
 const TREND_LW=1.2;
-const TREND_COLOR={inv:'#595959',ev:'#7DBEFF',evFill:'rgba(153,204,255,0.15)',ret:'#FF9966',spy:'#969696',target:'#BB6DFB',max:'#3D7A57',min:'#D97A2B'};
+const TREND_COLOR={inv:'#595959',ev:'#7DBEFF',evFill:'rgba(153,204,255,0.15)',ret:'#FF9966',spy:'#969696',target:'#BB6DFB',max:'#397F56',min:'#D97A2B'};
 const TREND_LEGEND=[
   {label:'목표수익률',color:TREND_COLOR.target,dash:false},
   {label:'SPY',color:TREND_COLOR.spy,dash:true},
@@ -368,13 +373,16 @@ const TREND_LEGEND=[
 const ROUND_R=8;
 const ROUND_STEEP=2;
 const ROUND_MIN_ANGLE=0.35;
+const TREND_PAD=30;
+const PT_MAX_MONTH=12;
+const PT_MAX_YEAR=10;
 
 /* ================= 상태 ================= */
 let S={tx:[],manual:{},cloudUrl:'',savedAt:0,rate:RATE_DEFAULT};
 let P={updated:null,ok:0,added:0,failed:[],symbols:{}};
 let CL={};
 let HM=[];
-const ui={owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:null,hUser:'ALL',hAcc:'ALL',holdSort:'val',heatSel:null,trendHide:[]};
+const ui={tab:'dash',owner:'ALL',acc:null,period:'ALL',pStart:'',pEnd:'',editId:null,hUser:'ALL',hAcc:'ALL',holdSort:'val',heatSel:null,trendHide:[],tblMode:'M'};
 let charts={};
 let comboTimer=null;
 
@@ -385,6 +393,7 @@ const num=v=>{const n=Number(String(v??'').replace(/,/g,'').trim());return isFin
 const won=v=>v==null||isNaN(v)?'-':Math.round(v).toLocaleString('ko-KR')+'원';
 const pct=(v,d=2)=>v==null||isNaN(v)?'-':(v>0?'+':'')+v.toFixed(d)+'%';
 const eok=v=>v==null||isNaN(v)?'-':(v/1e8).toFixed(2)+'억원';
+const eokS=v=>v==null||isNaN(v)?'':(v/1e8).toFixed(2)+'억';
 const negCls=v=>v==null||isNaN(v)?'':(v<0?'neg':(v>0?'pos':''));
 const p2=n=>String(n).padStart(2,'0');
 const fmtDate=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
@@ -646,6 +655,23 @@ function flows(owner,start,end){
   const a=replay(end,owner),b=replay(addDays(start,-1),owner);
   return {realized:a.realized-b.realized,divs:a.divs-b.divs,net:(a.dep-a.wd)-(b.dep-b.wd)};
 }
+/* 특정 날짜(과거 시세 기준)의 투자자·계좌 값: 투자원금, 평가액, 수익률 */
+function evalAt(owner,d,acc){
+  const today=todayISO();
+  const r=replay(d,owner);
+  const fx=d===today?fxNow():fxAt(d);
+  let inv=0,ev=0,any=false,miss=false;
+  for(const k in r.pos){
+    const p=r.pos[k];
+    if(p.qty<=0) continue;
+    if(acc&&p.acct!==acc) continue;
+    any=true;
+    inv+=p.cost;
+    const v=valOf(p,d===today?curPrice(p.code):priceAt(p.code,d),fx);
+    if(v==null){miss=true;ev+=p.cost;} else ev+=v;
+  }
+  return {inv,ev,any,miss,ret:(any&&inv>0)?(ev-inv)/inv*100:null};
+}
 
 /* 자산 추이 시계열
    - 투자원금(inv): 날짜별 원가 합계
@@ -848,7 +874,7 @@ function renderHeatDetail(){
   }
   box.innerHTML=`<div class="hd-title">${esc(it.name)}${it.code?` <span class="muted small">(${esc(it.code)})</span>`:''}</div>`+
     `<div class="hd-grid">`+
-    `<div class="hm-detail-x hd-item"><div class="hd-l">투자금액</div><div class="hd-v">${won(it.inv)}</div></div>`+
+    `<div class="hd-item"><div class="hd-l">투자금액</div><div class="hd-v">${won(it.inv)}</div></div>`+
     `<div class="hd-item"><div class="hd-l">조회일 기준 평가금액</div><div class="hd-v">${won(it.value)}</div></div>`+
     `<div class="hd-item"><div class="hd-l">평가손익</div><div class="hd-v ${negCls(it.pl)}">${won(it.pl)}</div></div>`+
     `<div class="hd-item"><div class="hd-l">보유수량</div><div class="hd-v">${fmtN(it.qty,'')}주</div></div>`+
@@ -963,8 +989,8 @@ const trendRoundPlugin={
   }
 };
 
-/* ================= 자산 추이: 최고점·최저점 표시 (화살표 + 수익률 + 수익금액) =================
-   최고점: 점 위에 아래를 향한 화살표(↓), 최저점: 점 아래에 위를 향한 화살표(↑) */
+/* ================= 자산 추이: 최고점·최저점 표시 (삼각형 + 수익률 + 날짜 + 수익금액) =================
+   최고점: 점 위에 ▼, 최저점: 점 아래에 ▲. 위아래 여백(layout padding) 안에서 잘리지 않도록 위치를 제한합니다. */
 const trendExtPlugin={
   id:'trendExt',
   afterDatasetsDraw(chart,args,opt){
@@ -973,9 +999,9 @@ const trendExtPlugin={
     if(di<0||!chart.isDatasetVisible(di)) return;
     const meta=chart.getDatasetMeta(di);
     const ctx=chart.ctx;
-    const area=chart.chartArea;
+    const H=chart.height,W=chart.width;
     const draw=(ex,isMax)=>{
-      if(!ex||ex.i<0) return;
+      if(!ex||ex.i==null) return;
       const pt=meta.data[ex.i];
       if(!pt||isNaN(pt.y)) return;
       const x=pt.x,y=pt.y;
@@ -984,20 +1010,21 @@ const trendExtPlugin={
       ctx.fillStyle=color;
       ctx.beginPath();
       if(isMax){
-        ctx.moveTo(x,y-5);ctx.lineTo(x-5,y-13);ctx.lineTo(x+5,y-13);
+        ctx.moveTo(x,y-5);ctx.lineTo(x-5,y-12);ctx.lineTo(x+5,y-12);
       }else{
-        ctx.moveTo(x,y+5);ctx.lineTo(x-5,y+13);ctx.lineTo(x+5,y+13);
+        ctx.moveTo(x,y+5);ctx.lineTo(x-5,y+12);ctx.lineTo(x+5,y+12);
       }
       ctx.closePath();
       ctx.fill();
-      const text=`${isMax?'최고점':'최저점'} ${pct(ex.v)} (${ex.amt}백만원)`;
+      const text=`${isMax?'최고점':'최저점'} ${pct(ex.v)} · ${ex.d} · ${ex.amt}백만원`;
       ctx.font='600 11px Pretendard, Malgun Gothic, sans-serif';
       const tw=ctx.measureText(text).width;
-      let cx=Math.max(area.left+tw/2+6,Math.min(x,area.right-tw/2-6));
-      let cy=isMax?y-22:y+24;
-      cy=Math.max(area.top+9,Math.min(cy,area.bottom-9));
+      const half=tw/2+6;
+      const cx=Math.max(half,Math.min(x,W-half));
+      let cy=isMax?y-24:y+24;
+      cy=Math.max(9,Math.min(cy,H-9));
       ctx.fillStyle='rgba(255,255,255,0.92)';
-      ctx.fillRect(cx-tw/2-5,cy-9,tw+10,18);
+      ctx.fillRect(cx-half,cy-9,half*2,18);
       ctx.fillStyle=color;
       ctx.textAlign='center';
       ctx.textBaseline='middle';
@@ -1132,6 +1159,7 @@ function trendConfig(tr,ext){
       responsive:true,
       maintainAspectRatio:false,
       animation:false,
+      layout:{padding:{top:TREND_PAD,bottom:TREND_PAD,left:4,right:4}},
       interaction:{mode:'index',intersect:false},
       plugins:{legend:{display:false},tooltip:{enabled:false,external:trendTipRender},trendExt:ext||{mx:null,mn:null}},
       scales:{
@@ -1166,7 +1194,7 @@ function amtMillion(v){
 function renderTrendRange(tr,ex){
   if(!ex){$('trendRange').innerHTML='<span class="muted">조회 기간 수익률 데이터가 없습니다</span>';return;}
   const mxAmt=amtMillion(tr.pl[ex.mx.i]),mnAmt=amtMillion(tr.pl[ex.mn.i]);
-  $('trendRange').innerHTML=`조회 기간 수익률 최고 <span class="pos">↓ ${pct(ex.mx.v)}</span> <span class="muted small">(${ex.mx.d} · ${mxAmt}백만원)</span> · 최저 <span class="neg">↑ ${pct(ex.mn.v)}</span> <span class="muted small">(${ex.mn.d} · ${mnAmt}백만원)</span>`;
+  $('trendRange').innerHTML=`조회 기간 수익률 최고 <span style="color:${TREND_COLOR.max}">${pct(ex.mx.v)}</span> <span class="muted small">(${ex.mx.d} · ${mxAmt}백만원)</span> · 최저 <span class="neg">${pct(ex.mn.v)}</span> <span class="muted small">(${ex.mn.d} · ${mnAmt}백만원)</span>`;
 }
 function renderTrend(tr){
   if(!tr||!tr.days.length){killChart('trend');$('trendRange').innerHTML='';renderTrendLegend();return;}
@@ -1174,14 +1202,94 @@ function renderTrend(tr){
   let ext=null;
   if(ex){
     ext={
-      mx:{i:ex.mx.i,v:ex.mx.v,amt:amtMillion(tr.pl[ex.mx.i])},
-      mn:{i:ex.mn.i,v:ex.mn.v,amt:amtMillion(tr.pl[ex.mn.i])}
+      mx:{i:ex.mx.i,v:ex.mx.v,d:ex.mx.d,amt:amtMillion(tr.pl[ex.mx.i])},
+      mn:{i:ex.mn.i,v:ex.mn.v,d:ex.mn.d,amt:amtMillion(tr.pl[ex.mn.i])}
     };
   }
   mkChart('trend',trendConfig(tr,ext));
   renderTrendRange(tr,ex);
   renderTrendLegend();
-  $('trendNote').textContent=`${tr.days[0]} ~ ${tr.days[tr.days.length-1]} · 투자원금·평가액은 억원(왼쪽), 수익률·SPY는 %(오른쪽)입니다. 최고점(↓)·최저점(↑)의 수익금액은 평가액에서 투자원금을 뺀 값입니다. 목표수익률은 투자원금 증감을 연 ${rateVal()}% 복리로 누적한 기준선이며, 위 입력칸에서 바꿀 수 있습니다. 시세가 없는 종목은 원가로 대체하며, 말풍선 수치는 원본 값입니다. 범례를 누르면 해당 선을 숨기거나 표시할 수 있습니다.`;
+  $('trendNote').textContent=`${tr.days[0]} ~ ${tr.days[tr.days.length-1]} · 투자원금·평가액은 억원(왼쪽), 수익률·SPY는 %(오른쪽)입니다. 최고점·최저점의 수익금액은 평가액에서 투자원금을 뺀 값입니다. 목표수익률은 투자원금 증감을 연 ${rateVal()}% 복리로 누적한 기준선이며, 위 입력칸에서 바꿀 수 있습니다. 시세가 없는 종목은 원가로 대체하며, 말풍선 수치는 원본 값입니다. 범례를 누르면 해당 선을 숨기거나 표시할 수 있습니다.`;
+}
+
+/* ================= 자산 추이 하단 요약 표 (월간 · 연간) ================= */
+function setTblMode(m){
+  ui.tblMode=m;
+  renderPeriodTable();
+}
+/* 표 행 생성: 월간은 최근 12개월, 연간은 최근 10년까지, 데이터 시작 전 기간은 제외 */
+function periodRowsFor(mode){
+  if(!S.tx.length) return [];
+  const first=S.tx.map(t=>t.date).sort()[0];
+  const today=todayISO();
+  const rows=[];
+  if(mode==='M'){
+    let y=Number(first.slice(0,4)), m=Number(first.slice(5,7));
+    const ty=Number(today.slice(0,4)), tm=Number(today.slice(5,7));
+    const list=[];
+    while(y<ty||(y===ty&&m<=tm)){
+      list.push([y,m]);
+      m++;
+      if(m>12){m=1;y++;}
+    }
+    list.slice(-PT_MAX_MONTH).reverse().forEach(([yy,mm])=>{
+      const ym=`${yy}-${p2(mm)}`;
+      const lastDay=fmtDate(new Date(yy,mm,0));
+      const end=lastDay>today?today:lastDay;
+      rows.push({label:ym,end});
+    });
+  } else {
+    const fy=Number(first.slice(0,4)), ty=Number(today.slice(0,4));
+    for(let y=ty;y>=fy&&rows.length<PT_MAX_YEAR;y--){
+      const lastDay=`${y}-12-31`;
+      const end=lastDay>today?today:lastDay;
+      rows.push({label:String(y),end});
+    }
+  }
+  return rows;
+}
+function renderPeriodTable(){
+  $('ptModeChips').innerHTML=[['M','월간 (매월 1일~말일)'],['Y','연간 (1월~12월)']]
+    .map(([k,l])=>`<button class="chip${ui.tblMode===k?' on':''}" onclick="setTblMode('${k}')">${l}</button>`).join('');
+  const head1=`<tr>
+    <th class="al" rowspan="2">기간</th>
+    <th rowspan="2">목표수익률</th>
+    <th rowspan="2">수익률</th>
+    <th colspan="6">계좌별 수익률</th>
+    <th rowspan="2">투자원금</th>
+    <th rowspan="2">평가액</th>
+  </tr>`;
+  const head2=`<tr>${ACCTS.map(a=>`<th>${esc(a)}</th>`).join('')}</tr>`;
+  const first=S.tx.length?S.tx.map(t=>t.date).sort()[0]:null;
+  const rows=periodRowsFor(ui.tblMode);
+  if(!first||!rows.length){
+    $('ptTbl').innerHTML=head1+head2+'<tr><td colspan="11" class="al muted">표시할 데이터가 없습니다</td></tr>';
+    $('ptNote').textContent='';
+    return;
+  }
+  const tr=trend(ui.owner,first,null);
+  const idx={};
+  tr.days.forEach((d,i)=>{idx[d]=i;});
+  const body=[];
+  rows.forEach(r=>{
+    const tot=evalAt(ui.owner,r.end,null);
+    if(!tot.any) return;
+    const bi=idx[r.end];
+    const base=bi==null?null:tr.base[bi];
+    const tPct=(tot.inv>0&&base!=null)?(base/tot.inv-1)*100:null;
+    const accs=ACCTS.map(a=>evalAt(ui.owner,r.end,a));
+    body.push(`<tr>
+      <td class="al"><div class="hl1">${esc(r.label)}</div><div class="hl2">~${esc(r.end.slice(5))}</div></td>
+      <td>${base==null?'':eokS(base)}${tPct==null?'':`<div class="hl2 ${negCls(tPct)}">${pct(tPct)}</div>`}</td>
+      <td class="${negCls(tot.ret)}">${tot.ret==null?'':pct(tot.ret)}</td>
+      ${accs.map(a=>`<td class="${negCls(a.ret)}">${a.any&&a.ret!=null?pct(a.ret):''}</td>`).join('')}
+      <td>${eokS(tot.inv)}</td>
+      <td>${eokS(tot.ev)}</td>
+    </tr>`);
+  });
+  $('ptTbl').innerHTML=head1+head2+(body.join('')||'<tr><td colspan="11" class="al muted">표시할 데이터가 없습니다</td></tr>');
+  const who=ui.owner==='ALL'?'전체 투자자':ui.owner;
+  $('ptNote').textContent=`${who} 기준 · ${ui.tblMode==='M'?'월간: 매월 말일(조회일 이후는 조회일)':'연간: 연말(조회일 이후는 조회일)'} 기준 값입니다. 목표수익률 옆의 % 는 투자원금 대비 목표 금액의 비율입니다. 최대 ${ui.tblMode==='M'?PT_MAX_MONTH+'개월':PT_MAX_YEAR+'년'}까지 표시하며, 데이터가 없는 행과 계좌 칸은 비워 둡니다.`;
 }
 
 /* ================= 상단 요약 · 선택 ================= */
@@ -1288,7 +1396,6 @@ function renderAlloc(){
     return `<div class="it"><div class="nm"><span class="dot" style="background:${PAL[i%PAL.length]}"></span><span class="nmt">${i+1}. ${esc(n.name)}</span><span class="wp">(${w.toFixed(1)}%)</span></div>
       <div class="row2"><span>투자금액 ${won(n.inv)}</span><span>평가금액 ${won(n.value)}</span><span class="${negCls(p)}">평가손익 ${won(p)}</span><span class="${negCls(r)}">수익률 ${pct(r)}</span></div></div>`;
   }).join('')||'<div class="muted small">보유 종목이 없습니다</div>';
-  /* 계좌별 100% 누적 막대 (선택한 투자자 기준) */
   const acc=ACCTS.map(a=>snapshot(ui.owner,today,a).ev);
   const accTot=acc.reduce((a,b)=>a+b,0);
   const accPct=acc.map(v=>accTot>0?v/accTot*100:0);
@@ -1353,8 +1460,7 @@ function renderHold(){
   const sorts=[['val','평가금액순'],['ret','수익률순'],['ownerVal','투자자별 · 평가금액순'],['ownerRet','투자자별 · 수익률순']];
   $('holdSortChips').innerHTML=sorts.map(([k,l])=>`<button class="chip${ui.holdSort===k?' on':''}" onclick="setHoldSort('${k}')">${l}</button>`).join('');
 }
-function setHoldSort(k){ui.holdSort=k;renderHold();renderHoldChipsOnly();}
-function renderHoldChipsOnly(){}
+function setHoldSort(k){ui.holdSort=k;renderHold();}
 
 function renderAcc(){
   const today=todayISO();
@@ -1687,6 +1793,7 @@ function render(){
   renderAlloc();
   renderHeat(ui.owner,ui.acc);
   renderTrend(tr);
+  renderPeriodTable();
   renderAcc();
   renderHold();
   renderVerify();
